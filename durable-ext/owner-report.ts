@@ -1,7 +1,7 @@
 // owner 阶段请示与回报工具（change durable-router-owner-worker §4a：任务 4.1 回报写侧；任务 4.6 修订为四形态
 // + 阶段请示，design D6 / D8 / D13；批 R1 任务 6.10 改 done 语义，design D15 ④）。
-// - 四形态全部是请示：done（完成——kind: "done" 的完成检查请示，router 核对产物 approve 后程序执行提交
-//   并收口）/ stage_done（阶段完成，请示能否进下一阶段）/ blocked（阻塞，请 router 给处置意见）/
+// - 四形态全部是请示：done（完成——kind: "done" 的完成检查请示，router 核对产物 approve 后程序提交
+//   到 worktree 分支并提 PR，等用户合并后收口核销）/ stage_done（阶段完成，请示能否进下一阶段）/ blocked（阻塞，请 router 给处置意见）/
 //   needs_user（owner 判不了，请 router 裁决——router 判不了才由 router 问用户；owner 不越过 router 直接问用户）。
 // - 四者同一处理：分派置 awaiting_gate（记请示类型 / 阶段 / 摘要 / 产物 / 问题，reportSeq 递增），并在同一 commit
 //   内经 tx.signal() 向 router 常驻任务投 GateRequest（key `<file>#<seq>@<round>`：序号跨派单调延，代数 =
@@ -42,7 +42,7 @@ export const reportToRouter = defineTool<
 >({
 	name: "report_to_router",
 	description:
-		"向 router 请示或回报当前条目的进展（唯一通道；调用后立即结束本轮，等 router 的裁决作为新输入到达）。status: stage_done=某阶段已完成、请示能否进入下一阶段（必填 stage，只接受 propose/apply——explore 不设门不请示；summary 写做了什么；artifacts 列阶段产物绝对路径，含 change 目录路径——router 据此运行阶段命令）；blocked=遇到阻塞、请 router 给处置意见（stage 可为 explore/propose/apply；question 写清卡在哪）；needs_user=你按四大原则判不了或与既往决策冲突、请 router 裁决（stage 同 blocked；question 写清问题与候选方向；router 判不了才会去问用户，你不要直接问用户）；done=事项全部完成（快速修复落地或变更归档完成）——作为完成检查请示，router 会核对产物，approve 后程序执行提交并收口，reject 则理由投回你。调用后不要自行进入下一阶段。",
+		"向 router 请示或回报当前条目的进展（唯一通道；调用后立即结束本轮，等 router 的裁决作为新输入到达）。status: stage_done=某阶段已完成、请示能否进入下一阶段（必填 stage，只接受 propose/apply——explore 不设门不请示；summary 写做了什么；artifacts 列阶段产物绝对路径，含 change 目录路径——router 据此运行阶段命令）；blocked=遇到阻塞、请 router 给处置意见（stage 可为 explore/propose/apply；question 写清卡在哪）；needs_user=你按四大原则判不了或与既往决策冲突、请 router 裁决（stage 同 blocked；question 写清问题与候选方向；router 判不了才会去问用户，你不要直接问用户）；done=事项全部完成（快速修复落地或变更归档完成）——作为完成检查请示，router 会核对产物，approve 后程序提交到 worktree 分支并提 PR，等用户在 GitHub 合并，合并后程序收口核销；reject 则理由投回你。调用后不要自行进入下一阶段。",
 	parameters: obj({
 		status: oneOf(["done", "stage_done", "blocked", "needs_user"]),
 		summary: str(),
@@ -140,7 +140,7 @@ export const reportToRouter = defineTool<
 				output: [
 					{
 						type: "text",
-						text: `已请示完成检查：条目 ${file} → done（请示 #${committed.seq}）。${signalNote}router 将核对产物：approve 后程序执行提交并收口，reject 则理由投回你。请立即结束本轮：不要自行做后续动作，不要轮询等待，也不要直接向用户提问。`,
+						text: `已请示完成检查：条目 ${file} → done（请示 #${committed.seq}）。${signalNote}router 将核对产物：approve 后程序提交到 worktree 分支并提 PR，等用户在 GitHub 合并，合并后程序收口核销；reject 则理由投回你。请立即结束本轮：不要自行做后续动作，不要轮询等待，也不要直接向用户提问。`,
 					},
 				],
 			};

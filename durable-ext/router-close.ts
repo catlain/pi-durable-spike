@@ -165,7 +165,7 @@ export async function closeApprovedDispatch(
 	const outcomes = closeDispatchedEntry(cwd, file);
 	const failed = outcomes.filter((outcome) => !outcome.ok);
 	if (failed.length > 0) {
-		runtime.report(new Error(`条目 ${file} 核销未成功（分派仍收口）：${describe(failed)}`));
+		runtime.report(new Error(`条目 ${file} 核销未成功（分派仍收口）：${describeCloseOutcomes(failed)}`));
 	}
 	await runtime.commit(
 		async (tx) => {
@@ -173,7 +173,7 @@ export async function closeApprovedDispatch(
 			const current = d.dispatches[file];
 			if (current === undefined || current.status !== "awaiting_gate" || current.reportSeq !== seq) return undefined;
 			current.status = "closed";
-			current.closeNote = describe(outcomes);
+			current.closeNote = describeCloseOutcomes(outcomes);
 			extra?.(current);
 			return undefined;
 		},
@@ -181,8 +181,9 @@ export async function closeApprovedDispatch(
 	);
 }
 
-/** 留痕文案：每层一句（只取引擎文案首行，路径 / 后续说明不进 note）。 */
-function describe(list: readonly CloseOutcome[]): string {
+/** 留痕文案：每层一句（只取引擎文案首行，路径 / 后续说明不进 note）。导出供 router-close-merged.ts
+ * （批 G 6.1 合并后收口）复用同一 closeNote 文案形态，不复制第二份。 */
+export function describeCloseOutcomes(list: readonly CloseOutcome[]): string {
 	return (
 		list
 			.map((outcome) => `${outcome.scope === "project" ? "项目" : "全局"}层：${outcome.ok ? "已核销" : "核销失败"}——${firstLine(outcome.text)}`)

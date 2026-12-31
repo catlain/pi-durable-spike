@@ -73,31 +73,47 @@ export async function writeBackClosedDispatch(
 }
 
 /**
- * closed 分派的 worktree 清理重试（4.2 后半，design D11）：清理失败只写 cleanupNote 不阻断（分派已 closed
- * 释放名额），下一轮 gate 对账对本函数重试；成功清空 worktrees[] 与 cleanupNote。IO（worktree remove /
- * branch -D）在 commit 外先行完成。
+ * 单条 closed 分派的 worktree 清理与写回（批 G 6.2 同轮清理与下方 retryWorktreeCleanup 下一轮兜底的
+ * 共用单源，design D11）：分派 closed 且 worktrees 非空 → removeDispatchWorktreesViaSeam → 成功清空
+ * worktrees / cleanupNote、失败只写 cleanupNote（不改 closed——名额已释放，下一轮兜底重试）。IO（worktree
+ * remove / branch -D）在 commit 外先行完成；commit 内按 file + status 复核（重放 / 竞态安全）。
+ * 返回清理是否实际执行（分派不存在 / 非 closed / 无 worktrees 时 false——调用方可据此跳过）。
+ */
+export async function cleanupDispatchWorktreesOnce(runtime: LoopRuntime, file: string, ctx: Context): Promise<boolean> {
+	const doc = await runtime.snapshot(RouterDoc, ctx);
+	const record = doc?.dispatches[file];
+	if (record === undefined || record.status !== "closed") return false;
+	const worktrees = record.worktrees ?? [];
+	if (worktrees.length === 0) return false;
+	const result = await removeDispatchWorktreesViaSeam(dispatchIdOf(file), worktrees);
+	await runtime.commit(
+		async (tx) => {
+			const d = await tx.doc(RouterDoc);
+			const current = d.dispatches[file];
+			if (current === undefined || current.status !== "closed") return undefined;
+			if (result.ok) {
+				delete current.worktrees;
+				delete current.cleanupNote;
+			} else {
+				current.cleanupNote = result.text;
+			}
+			return undefined;
+		},
+		ctx,
+	);
+	return true;
+}
+
+/**
+ * closed 分派的 worktree 清理重试（4.2 后半，design D11）：逐条调 cleanupDispatchWorktreesOnce
+ * （单源）；清理失败只写 cleanupNote 不阻断（分派已 closed 释放名额），下一轮 gate 对账对本函数重试。
  */
 export async function retryWorktreeCleanup(runtime: LoopRuntime, ctx: Context): Promise<void> {
 	const doc = await runtime.snapshot(RouterDoc, ctx);
 	const pending = Object.entries(doc?.dispatches ?? {}).filter(
 		([, record]) => record.status === "closed" && (record.worktrees?.length ?? 0) > 0,
 	);
-	for (const [file, record] of pending) {
-		const result = await removeDispatchWorktreesViaSeam(dispatchIdOf(file), record.worktrees ?? []);
-		await runtime.commit(
-			async (tx) => {
-				const d = await tx.doc(RouterDoc);
-				const current = d.dispatches[file];
-				if (current === undefined || current.status !== "closed") return undefined;
-				if (result.ok) {
-					delete current.worktrees;
-					delete current.cleanupNote;
-				} else {
-					current.cleanupNote = result.text;
-				}
-				return undefined;
-			},
-			ctx,
-		);
+	for (const [file] of pending) {
+		await cleanupDispatchWorktreesOnce(runtime, file, ctx);
 	}
 }

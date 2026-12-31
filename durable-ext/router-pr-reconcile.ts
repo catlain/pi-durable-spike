@@ -7,7 +7,8 @@
 // note 留痕旧 prs[] 摘要 → 清空 prs[] → 分派回 dispatched + 理由投回 owner，先投递后 commit——投递与
 // 打回写回在 router-pr-reset.ts）。
 // gh 报错只留痕不改状态、下一轮重试（不静默判 merged）。全部 PR merged 时停在「状态已更新 + 台账已登记」，
-// 归档 / 收口处置由批 F §5 / 批 G §6 在「prs[] 全 merged」处接线（本批不接，见写回后的接点注释）。
+// 归档 / 收口处置由批 F §5（maybeStartArchiveFlow）/ 批 G §6（maybeCloseMergedDispatch）在写回 commit 之后
+// 接续（见 reconcileOneDispatch 尾部两处接点注释）。
 // 纪律（Design Note §7「commit 回调内禁 api 级调用 / 禁 IO」）：gh / fetch / 台账全部 IO 在 durable
 // commit 之外先行完成；commit 内按 file + status 复核前置状态（重放 / 竞态安全）。注入接缝（gh pr view /
 // git fetch / 台账 CLI）在 router-pr-seams.ts（生产 = 真实调用，测试注入假实现记录入参）。
@@ -19,6 +20,7 @@ import { RouterDoc } from "./router-doc.ts";
 import { registerLedgerEntry, reconcileGitRun, viewPr, type PrViewPayload } from "./router-pr-seams.ts";
 import { GH_TIMEOUT_MS } from "./router-pr-types.ts";
 import { rejectClosedPrToOwner, writeBackClosedDispatch } from "./router-pr-reset.ts";
+import { maybeCloseMergedDispatch } from "./router-close-merged.ts";
 import { describeError, WORKTREE_TIMEOUT_MS } from "./worktree-git.ts";
 
 /**
@@ -48,6 +50,9 @@ async function reconcileOneDispatch(
 	// 上一轮写回已落盘但归档流程未跑完时，本轮从这里继续，幂等判定在 maybeStartArchiveFlow 内部）
 	if (open.length === 0) {
 		await maybeStartArchiveFlow(runtime, round, file, ctx);
+		// 批 G §6 重放兜底接线：归档流程早退（archive 已存在 / 非 change route）后收口判定照走——
+		// 写回已落盘但收口未跑完的崩溃窗口从这里继续（isCloseReady 幂等）
+		await maybeCloseMergedDispatch(runtime, file, ctx);
 		return;
 	}
 	const merged: PrRecord[] = [];
@@ -119,6 +124,11 @@ async function reconcileOneDispatch(
 	// 选写回 commit 后而非写回前：doc 落盘 merged 状态后归档流程读到的才是终态（先归档后写回会读到旧 prs）；
 	// 崩溃重放安全——写回已落盘时重放从判定的幂等分支走（分支已存在 → switch 不带 -c；PR 已在 → 复用 URL）。
 	await maybeStartArchiveFlow(runtime, round, file, ctx);
+	// 批 G §6 接线点（design D11）：归档流程对 quick_fix / archive PR 已存在的分派早退 return——收口判定
+	// 紧随其后（isCloseReady 幂等：change 尚无 archive 记录时不停在收口、由归档流程先提出 archive PR；
+	// quick_fix 全 merged 在这里直接收口——6.3 与 change route 的差别仅此一处）。选在 maybeStartArchiveFlow
+	// 之后：同轮先归档（提 archive PR）再判收口，判定读到的是含 archive 记录的终态 prs。
+	await maybeCloseMergedDispatch(runtime, file, ctx);
 }
 
 /**

@@ -1,16 +1,12 @@
-// 合并后归档流程测试（change durable-router-pr-gate 批 F §5.1–§5.3；design D9）。
-// 断言面（任务书随批测试 ①–⑦ 对应）：
-// ① 归档检出：work PR 全 merged + route === "change" → 外层仓 worktree 上 fetch origin + switch -c
-//    workbench/<dispatch-id>-archive origin/main（stub git 记录入参：分支名、基点、执行目录）；
-// ② 归档命令触发：router:archive:<file>:<seq>:<round> 提交 /opsx-archive 展开文本 + GATE_CONTRACT →
-//    approve → 程序 push 归档分支 + gh pr create（stub 记录）→ prs[] 增 phase archive 记录 → 仍
-//    awaiting_merge；未提交合格裁决 → 留痕不处置、prs 原样；
-// ③ archive reject → router:archive-rejected 投回 owner，M1 打回重置（design D9 补段：note 留痕旧 PR
-//    与理由 → 清 prs[] → dispatched）；ask_user 同形态（reason 带 question）；
-// ④ archiveDirect = true：归档后 git push origin HEAD:main → prs[] 增 archive state merged（note 直推）；
-// ⑤ push 被拒 → router:archive-failed 投回 router + 留痕，分派仍 awaiting_merge；
-// ⑥ quick_fix route 不进归档（停在接点等批 G 收口）；
-// ⑦ prs[] 已有 phase archive 记录时不重复触发（幂等）；⑧ 归档检出失败 → 留痕重试；
+// 合并后归档流程测试（change durable-router-pr-gate 批 F §5.1–§5.3；design D9；批 G ⑥⑦ 同步收口语义）。
+// 断言面（任务书随批测试 ①–⑦ 对应）：① 归档检出：work PR 全 merged + route change → 外层仓 worktree 上
+// fetch + switch -c workbench/<id>-archive origin/main（stub git 记录入参）；② 归档命令触发：
+// router:archive:<file>:<seq>:<round> 提交 /opsx-archive 展开文本，approve → push 归档分支 + gh pr create →
+// prs[] 增 phase archive → 仍 awaiting_merge；未提交合格裁决 → 留痕不处置；③ reject / ask_user →
+// router:archive-rejected 投回 owner + M1 打回重置（note 留痕 → 清 prs[] → dispatched）；
+// ④ archiveDirect：git push origin HEAD:main → prs[] 增 archive state merged（note 直推）→ 批 G 收口；
+// ⑤ push 被拒 → router:archive-failed 投回 router + 留痕，分派仍 awaiting_merge；⑥ quick_fix 不进归档、
+// 批 G 6.3 同轮直接收口；⑦ archive 记录已存在不重复触发（幂等）、批 G 收口照走；⑧ 归档检出失败 → 留痕重试。
 // 打回重置后的重请示链路（真实派单拿带回报写侧的 owner）在 router-archive-reset.test.ts（批 F 返修
 // 拆分：夹具形态不同——本文件走 runArchiveRound 单源，那边走 scanSubmission 派单链路）。
 // 时序形态（runArchiveRound 用例单源）：第一轮入睡 → 预置 awaiting_merge 分派（全 merged work PR）→
@@ -114,7 +110,8 @@ describe("合并后归档 maybeStartArchiveFlow（批 F §5，design D9）", () 
 		expect(archive).toMatchObject({ phase: "archive", state: "merged", branch: ARCHIVE_BRANCH, repo: "agent" });
 		expect(archive?.note).toContain("archiveDirect 直推");
 		expect(archive?.url).toBeUndefined();
-		expect(record).toMatchObject({ status: "awaiting_merge" });
+		expect(record).toMatchObject({ status: "closed" }); // 批 G 6.1：archiveDirect 直推成功 = 事项完成 → 程序收口
+		expect(record?.worktrees).toBeUndefined(); // 同轮清理（design D11）
 		await opened.harness.close(context);
 	});
 
@@ -134,18 +131,21 @@ describe("合并后归档 maybeStartArchiveFlow（批 F §5，design D9）", () 
 		await opened.harness.close(context);
 	});
 
-	it("⑥ quick_fix route：work PR 全 merged 不进归档（无 fetch、无归档命令、停在接点等批 G 收口）", async () => {
+	it("⑥ quick_fix route：work PR 全 merged 不进归档（无 fetch、无归档命令），批 G 6.3 同轮直接收口", async () => {
 		const gitCalls: string[] = [];
 		const { opened } = await runArchiveRound({ ruling: ARCHIVE_APPROVE(), gitCalls, overrides: { route: "quick_fix" } });
 		expect(gitCalls).toEqual([]);
 		expect(await opened.storage.submissionByRequest(opened.conversationId, "router:archive:c.md:1:2", context)).toBeUndefined();
 		const record = await dispatchOf(opened, "c.md");
-		expect(record).toMatchObject({ status: "awaiting_merge" });
+		// 批 G 6.3：quick_fix 无归档步骤，全 merged 直接收口 + 核销留痕 + 同轮清理（不进归档的断言不变）
+		expect(record).toMatchObject({ status: "closed" });
+		expect(record?.closeNote).toBeDefined();
+		expect(record?.worktrees).toBeUndefined();
 		expect(record?.prs?.some((pr) => pr.phase === "archive")).toBe(false);
 		await opened.harness.close(context);
 	});
 
-	it("⑦ prs[] 已有 archive 记录（archive PR merged）：不重复触发归档（幂等），停在接点等批 G", async () => {
+	it("⑦ prs[] 已有 archive 记录（archive PR merged）：不重复触发归档（幂等），批 G 收口照走", async () => {
 		const gitCalls: string[] = [];
 		const { opened } = await runArchiveRound({
 			ruling: ARCHIVE_APPROVE(),
@@ -160,8 +160,9 @@ describe("合并后归档 maybeStartArchiveFlow（批 F §5，design D9）", () 
 		expect(gitCalls).toEqual([]);
 		expect(await opened.storage.submissionByRequest(opened.conversationId, "router:archive:c.md:1:2", context)).toBeUndefined();
 		const record = await dispatchOf(opened, "c.md");
-		expect(record?.prs).toHaveLength(2); // 原样保留，未追加第二条 archive 记录
-		expect(record).toMatchObject({ status: "awaiting_merge" });
+		expect(record?.prs).toHaveLength(2); // 原样保留，未追加第二条 archive 记录；收口不清 prs
+		expect(record).toMatchObject({ status: "closed" }); // 批 G 6.1：archive PR 全 merged = 收口条件满足
+		expect(record?.worktrees).toBeUndefined(); // 同轮清理（design D11）
 		await opened.harness.close(context);
 	});
 
