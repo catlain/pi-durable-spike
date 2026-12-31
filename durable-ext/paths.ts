@@ -7,7 +7,7 @@
 // <簇根>/pi-durable-spike/durable-ext/ 下，上跳两级）。
 // change durable-router-pr-gate 任务 1.1：新增 worktree 派生面（design D2）——per-dispatch 检出根与
 // 仓短名约定。全部是纯路径派生（无 IO），测试注入临时目录即可，不碰真实仓。
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -15,8 +15,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** 群岛簇主场（catlain/）——durable 会话的工作区。 */
 export const CLUSTER_ROOT = resolve(here, "..", "..");
 
-/** 簇根所属主仓根（外层仓主检出，~/.pi/agent；design D2 的 {{mainWorktree}}）。 */
-export const MAIN_REPO_ROOT = resolve(CLUSTER_ROOT, "..", "..");
+/** 簇根所属主仓根（外层仓主检出，~/.pi/agent；design D2 的 {{mainWorktree}}）：簇根上跳三级（catlain → github.com → git → agent）。 */
+export const MAIN_REPO_ROOT = resolve(CLUSTER_ROOT, "..", "..", "..");
 
 /**
  * worktree 检出总根（任务 1.1，design D2）：`~/.pi/agent.worktrees`——沿用 zenobius
@@ -41,6 +41,13 @@ export function dispatchClusterRoot(dispatchId: string): string {
 
 /** 外层仓的仓短名（分支 slug 用，design D2）：`agent`。 */
 export const OUTER_REPO_SLUG = "agent";
+
+/**
+ * bootstrap manifest 单源位置（批 B 实证：文件在簇根 scripts/bootstrap/ 下——簇级共享资产由外层仓白名单
+ * 跟踪在 git/github.com/catlain/scripts/，~/.pi/agent 主检出根下无 scripts/bootstrap/）。
+ * 岛名清单（design D3 字面命中面）与 protectedBranch（约束 6 回退面）都读它。
+ */
+export const WORKBENCH_MANIFEST_PATH = join(CLUSTER_ROOT, "scripts", "bootstrap", "manifest.json");
 
 /**
  * 仓短名（任务 1.1，design D2 分支名 slug）：外层仓 = `agent`；岛仓 = 岛目录名。

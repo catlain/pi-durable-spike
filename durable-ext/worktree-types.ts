@@ -4,8 +4,18 @@
 // 安全隔离（任务书硬约束）：git 执行面、junction 建立与断链、仓根解析、manifest 路径、WORKTREE_ROOT
 // 一律经可注入接口（缺省值 = 真实路径与真实执行），测试注入临时 bare 仓与临时检出，不碰真实仓。
 
-/** manifest 岛清单的读取形态（只消费 islands 字段；结构以 scripts/bootstrap/manifest.json 实读为准）。 */
-export type ManifestJson = { islands?: unknown };
+/** manifest 岛清单的读取形态（只消费 islands / protectedBranch 字段；结构以 scripts/bootstrap/manifest.json 实读为准）。 */
+export type ManifestJson = { islands?: unknown; protectedBranch?: Record<string, string | undefined> };
+
+/** 默认分支解析的 manifest 回退面（任务批 B 约束 6；origin/HEAD 缺失时读 manifest protectedBranch）。 */
+export type DefaultBranchOptions = {
+	/** 外层仓主检出根（缺省 MAIN_REPO_ROOT；repoRoot 等于此根 → 取 agentHome 键，否则按仓目录名查岛键）。 */
+	readonly mainRepoRoot?: string;
+	/** manifest 路径（缺省 WORKBENCH_MANIFEST_PATH = 簇根 scripts/bootstrap/manifest.json）。 */
+	readonly manifestPath?: string;
+	/** manifest 读取（缺省 readFileSync + JSON.parse）。 */
+	readonly readManifest?: (path: string) => ManifestJson;
+};
 
 /** git 执行面（可注入：测试注入假实现或对临时仓的真执行；缺省 execFile git）。 */
 export type WorktreeGitRunner = (
@@ -28,7 +38,7 @@ export type CreateWorktreesOptions = {
 	readonly mainRepoRoot?: string;
 	/** 岛仓主检出的父目录（主检出的簇根，缺省 CLUSTER_ROOT；junction 目标 = <此根>/<岛名>/node_modules）。 */
 	readonly mainClusterRoot?: string;
-	/** manifest 路径（缺省 <mainRepoRoot>/scripts/bootstrap/manifest.json）。 */
+	/** manifest 路径（缺省 WORKBENCH_MANIFEST_PATH = 簇根 scripts/bootstrap/manifest.json，批 B 实证单源在簇根）。 */
 	readonly manifestPath?: string;
 	/** manifest 读取（缺省 readFileSync + JSON.parse）。 */
 	readonly readManifest?: (path: string) => ManifestJson;

@@ -4,12 +4,20 @@
 // （缺省 = 真实执行），测试注入临时 bare 仓与临时检出，不碰真实仓。
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import type { ManifestJson, SymlinkNodeModules, UnlinkNodeModules, WorktreeGitRunner } from "./worktree-types.ts";
+import { MAIN_REPO_ROOT, WORKBENCH_MANIFEST_PATH } from "./paths.ts";
+import type {
+	DefaultBranchOptions,
+	ManifestJson,
+	SymlinkNodeModules,
+	UnlinkNodeModules,
+	WorktreeGitRunner,
+} from "./worktree-types.ts";
 
 // 注入面与结果类型单源在 worktree-types.ts（纯类型零运行时）；此处 re-export 保持既有 import 路径不变。
 export type {
+	DefaultBranchOptions,
 	ManifestJson,
 	SymlinkNodeModules,
 	UnlinkNodeModules,
@@ -68,13 +76,37 @@ export async function gitOk(runGit: WorktreeGitRunner, args: readonly string[], 
 	}
 }
 
-/** origin/<默认分支>（origin/HEAD 落 main / master，design D2）：symbolic-ref 短形 origin/main 取尾段。 */
-export async function originDefaultBranch(runGit: WorktreeGitRunner, repoRoot: string, timeoutMs: number): Promise<string> {
-	const { stdout } = await runGit(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repoRoot, timeoutMs);
-	const ref = stdout.trim();
-	const tail = ref.split("/").pop() ?? "";
-	if (ref === "" || tail === "" || tail === "HEAD") throw new Error(`origin/HEAD 未设置或无默认分支（symbolic-ref 输出：${ref}）`);
-	return tail;
+/**
+ * origin/<默认分支>（origin/HEAD 落 main / master，design D2）：symbolic-ref 短形 origin/main 取尾段；
+ * origin/HEAD 缺失或无输出时回退 manifest protectedBranch（批 B 约束 6：git init + remote add 建的仓没有该
+ * ref——外层仓取 agentHome 键、岛仓按仓目录名查、未命中取 default 键，两者皆无才报错留痕）。
+ */
+export async function originDefaultBranch(
+	runGit: WorktreeGitRunner,
+	repoRoot: string,
+	timeoutMs: number,
+	options: DefaultBranchOptions = {},
+): Promise<string> {
+	try {
+		const { stdout } = await runGit(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], repoRoot, timeoutMs);
+		const ref = stdout.trim();
+		const tail = ref.split("/").pop() ?? "";
+		if (ref !== "" && tail !== "" && tail !== "HEAD") return tail;
+	} catch {
+		// origin/HEAD 缺失（symbolic-ref 报错）→ 落 manifest 回退
+	}
+	const mainRepoRoot = resolve(options.mainRepoRoot ?? MAIN_REPO_ROOT);
+	const manifestPath = options.manifestPath ?? WORKBENCH_MANIFEST_PATH;
+	const manifest = (options.readManifest ?? defaultReadManifest)(manifestPath);
+	const table = manifest.protectedBranch;
+	if (typeof table === "object" && table !== null) {
+		const key = samePath(repoRoot, mainRepoRoot) ? "agentHome" : basename(resolve(repoRoot));
+		const value = table[key];
+		if (typeof value === "string" && value !== "") return value;
+		const fallback = table.default;
+		if (typeof fallback === "string" && fallback !== "") return fallback;
+	}
+	throw new Error(`origin/HEAD 未设置且 manifest 无 protectedBranch 可回退（仓 ${repoRoot}；manifest ${manifestPath}）`);
 }
 
 /** worktree list --porcelain 是否含该路径（路径比较 resolve 归一，Windows 另做大小写归一）。 */

@@ -20,7 +20,7 @@
 // 临时 git 仓内可独立测试（同 router-commit.ts 先例）。
 import { join, resolve } from "node:path";
 import type { WorktreeRecord } from "./dispatch-record.ts";
-import { CLUSTER_ROOT, MAIN_REPO_ROOT, OUTER_REPO_SLUG, WORKTREE_ROOT } from "./paths.ts";
+import { CLUSTER_ROOT, MAIN_REPO_ROOT, OUTER_REPO_SLUG, WORKBENCH_MANIFEST_PATH, WORKTREE_ROOT } from "./paths.ts";
 import {
 	defaultGit,
 	defaultSymlinkNodeModules,
@@ -59,8 +59,8 @@ export async function createDispatchWorktrees(
 	const runGit = options.runGit ?? defaultGit;
 	const gitTimeoutMs = options.gitTimeoutMs ?? WORKTREE_TIMEOUT_MS;
 	const symlinkNodeModules = options.symlinkNodeModules ?? defaultSymlinkNodeModules;
-	// ① manifest 岛全集 → 条目全文字面命中（design D3）
-	const manifestPath = options.manifestPath ?? join(mainRepoRoot, "scripts", "bootstrap", "manifest.json");
+	// ① manifest 岛全集 → 条目全文字面命中（design D3；manifest 单源在簇根，批 B 实证见 paths.ts）
+	const manifestPath = options.manifestPath ?? WORKBENCH_MANIFEST_PATH;
 	const islands = readIslands(options.readManifest ?? defaultReadManifest, manifestPath);
 	if (typeof islands === "string") return { ok: false, text: `读取 manifest 岛清单失败：${islands}`, worktrees: [] };
 	const hitIslands = islands.filter((name) => entryText.includes(name));
@@ -81,7 +81,11 @@ export async function createDispatchWorktrees(
 		const branch = `workbench/${dispatchId}-${repo.slug}`;
 		try {
 			await runGit(["fetch", "origin"], repo.repoRoot, gitTimeoutMs);
-			const defaultBranch = await originDefaultBranch(runGit, repo.repoRoot, gitTimeoutMs);
+			const defaultBranch = await originDefaultBranch(runGit, repo.repoRoot, gitTimeoutMs, {
+				mainRepoRoot,
+				manifestPath,
+				readManifest: options.readManifest,
+			});
 			const reusable = await reusableWorktree(runGit, repo.repoRoot, repo.wtPath, branch, gitTimeoutMs);
 			if (!reusable) {
 				// 分支已存在 → 不带 -b 复用该分支（审查 M3）；不存在 → -b 新建，基点 origin/<默认分支>（design D2）

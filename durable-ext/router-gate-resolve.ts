@@ -13,6 +13,7 @@
 // 重放 / 竞态下不把裁决写到已变化的分派上；三分支处置在同一 commit 清空 record.ruling（防陈旧裁决重放）。
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
+import { ensureGateWorktrees } from "./dispatch-worktree.ts";
 import type { Ruling } from "./gate-contract.ts";
 import { describeGate, gateInput } from "./gate-input.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
@@ -40,10 +41,24 @@ export async function requestRuling(
 ): Promise<boolean> {
 	const handle = await runtime.conversation(conversationId, ctx);
 	if (handle === undefined) return false;
+	// 补建兜底（任务 2.5，design D3：git IO 在 commit 外，Design Note §7）——请示文本岛名扫描，命中缺检出
+	// 的岛仓即补建；新增记录随请示轮次同 seq 复核落盘（收口清理消费）；未命中 / 无缺 / 失败留痕不附加。
+	const ensured = await ensureGateWorktrees(file, record, runtime);
+	if (ensured.worktrees !== undefined) {
+		await runtime.commit(
+			async (tx) => {
+				const d = await tx.doc(RouterDoc);
+				const current = d.dispatches[file];
+				if (current !== undefined && current.reportSeq === seq) current.worktrees = ensured.worktrees;
+				return undefined;
+			},
+			ctx,
+		);
+	}
 	const submission = await handle.submit(
 		{
 			type: "input",
-			content: gateInput(round, file, record),
+			content: ensured.note !== undefined ? `${gateInput(round, file, record)}\n${ensured.note}` : gateInput(round, file, record),
 			requestId: `router:gate:${file}:${seq}:${round}`,
 			whenBusy: "followUp",
 		},

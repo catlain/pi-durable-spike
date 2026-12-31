@@ -5,7 +5,34 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DispatchWorktreeBuilder } from "../../durable-ext/dispatch-worktree";
+import type { WorktreeRecord } from "../../durable-ext/dispatch-record";
 import { tempDirRegistry } from "./temp-dir-testkit";
+
+/**
+ * dispatch 相位 / gate 兑底共用的假建立面（批 B，任务书硬约束：夹具默认注入假实现——记录调用、返回夹具
+ * WorktreeRecord、不落盘，绝不触碰真实 ~/.pi/agent 主检出与 ~/.pi/agent.worktrees）。options.calls
+ * 收 dispatch-id 调用序列（断言「建检出先于建 owner」等）；ok=false 模拟建失败（重试幂等用例）；
+ * worktrees 定制返回记录（缺省一条外层仓形态）。
+ */
+export function fakeDispatchWorktreeBuilder(
+	options: { readonly calls?: string[]; readonly ok?: boolean; readonly worktrees?: readonly WorktreeRecord[] } = {},
+): DispatchWorktreeBuilder {
+	return async (dispatchId) => {
+		options.calls?.push(dispatchId);
+		if (options.ok === false) {
+			return { ok: false, text: `fake worktree 建立失败（注入）：${dispatchId}`, worktrees: [] };
+		}
+		const worktrees: readonly WorktreeRecord[] = options.worktrees ?? [
+			{
+				repoRoot: `/fake/main-repo`,
+				path: `/fake/worktrees/workbench-${dispatchId}`,
+				branch: `workbench/${dispatchId}-agent`,
+			},
+		];
+		return { ok: true, text: `fake worktrees for ${dispatchId}`, worktrees: [...worktrees] };
+	};
+}
 
 export const DISPATCH = "20261231-000000-aa";
 
@@ -58,6 +85,21 @@ export function opts(f: Fixture) {
 		mainClusterRoot: f.mainClusterRoot,
 		manifestPath: f.manifestPath,
 	};
+}
+
+/**
+ * 无 origin/HEAD 的仓形态（批 B 约束 6：git init + remote add 建的仓没有该 ref，fetch 默认不建）：
+ * 返回检出路径。与 clone 形态（makeRepoPair）相反，symbolic-ref refs/remotes/origin/HEAD 探测会失败。
+ */
+export function makeInitOnlyCheckout(root: string, name: string, originPath: string, defaultBranch: string): string {
+	const checkout = join(root, name);
+	mkdirSync(checkout, { recursive: true });
+	git(["init", "-q", "-b", defaultBranch], checkout);
+	git(["config", "user.email", "test@example.com"], checkout);
+	git(["config", "user.name", "test"], checkout);
+	git(["remote", "add", "origin", originPath], checkout);
+	git(["fetch", "-q", "origin", defaultBranch], checkout);
+	return checkout;
 }
 
 export const islandWorktreePath = (f: Fixture, dispatch = DISPATCH) =>

@@ -53,7 +53,7 @@ const registry = await createWorkbenchRegistry({ codegraph: true });
 const WORKDIR = CLUSTER_ROOT;
 const harness = await Harness.open(
 	await openNodeSqliteStorage(DB),
-	{ models, registry, env: () => new NodeExecutionEnv({ cwd: WORKDIR }) },
+	{ models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? WORKDIR }) }, // 任务 2.4（design D4）：按会话 agent cwd，未配置回落 WORKDIR=CLUSTER_ROOT
 	context,
 );
 await harness.root(context, { agent: { model: DEFAULT_MODEL } });

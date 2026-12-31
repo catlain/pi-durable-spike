@@ -1,10 +1,9 @@
-// dispatch phase 实现（change durable-router-owner-worker §3 任务 3.3，批 F；任务 3.7 补活跃分派数量
-// 上限 design D11；任务 3.9 派单选择归 router——删除程序侧排序〔批 L 清单行锚定、批 L-fix、任务 3.8
-// 老条目优先两次实现〕，候选顺序 = 提交参数 to_dispatch 的「最该派 → 最不该派」有序清单；design
-// D11 修订：router 是 Agent，派哪条由它按 ROUTER_INSTRUCTIONS 的口径自己判断，用户裁决 2026-12-30）。
-// 批 T 任务 6.18（design D17）：结论载体从「scan 轮回答末尾 JSON 块 + 程序解析」改为「router 经
-// submit_scan_result 提交、工具内按标准校验（validateScanSubmission）后写入的 doc.scanSubmission」；
-// 本相位只读它——无本轮提交（未提交或轮次不符）= 本轮不派单，console.error + runtime.report 留痕。
+// dispatch phase 实现（change durable-router-owner-worker §3 任务 3.3 / 3.7 / 3.9：派单选择归 router，
+// 候选顺序 = to_dispatch「最该派 → 最不该派」有序清单；design D11 修订，用户裁决 2026-12-30）。批 T 任务
+// 6.18（design D17）：结论载体 = doc.scanSubmission（router 经 submit_scan_result 工具内校验后写入），
+// 本相位只读它——无本轮提交 = 本轮不派单，console.error + runtime.report 留痕。批 B（durable-router-pr-gate
+// 任务 2.3）：commit 前建 worktree、owner cwd = 检出簇根、worktrees 随分派记录同一 commit 写入（接线在
+// dispatch-worktree.ts）。
 // 流程：读 doc.scanSubmission → 同一 durable commit：
 // ① RouterDoc.classifications 写回（每轮全量覆写，design D3 结论供复核）；
 // ② 对 to_dispatch 队首起、属本轮 needs_dispatch 且无活跃分派记录的条目，按剩余名额建 per-dispatch
@@ -19,6 +18,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { configure, type ConversationId, type EntryId, type TaskRuntime } from "@earendil-works/pi-durable";
 import { Anchor } from "./anchor.ts";
 import { collectDispatchCandidates, dispatchBrief } from "./dispatch-brief.ts";
+import { dispatchOwnerCwd, prepareDispatchWorktrees } from "./dispatch-worktree.ts";
 import { OWNER_INSTRUCTIONS } from "./owner-instructions.ts";
 import { flipAndRecord, reconcileDispatchRecords } from "./router-close.ts";
 import type { RouterLoopState } from "./router-doc.ts";
@@ -66,6 +66,9 @@ export async function runDispatchPhase(
 	const needs = submissionItems.filter((item) => item.category === "needs_dispatch");
 	const inProgressFiles = collectInProgressFiles(cwd);
 	const candidates = collectDispatchCandidates(round, needs, submission.toDispatch, runtime, inProgressFiles) ?? [];
+	// commit 前建 worktree（任务 2.3，design D2 / D11：git IO + 超时不可入 commit 回调，Design Note §7）：
+	// 将新建清单 = 无活跃分派 + 名额内（与 commit 内取用同构）；建失败已留痕，commit 内对 !ok 条目不建 owner。
+	const prepared = await prepareDispatchWorktrees(candidates, doc.dispatches, MAX_ACTIVE_DISPATCHES, cwd, runtime);
 	// 同一 durable commit：写分类结论 + 派单（幂等守护见内注释）。
 	// 注意：commit 回调的返回值会被当作 RouterLoop 的 NextTaskState 落盘（types.ts TaskRuntime.commit
 	// 「A returned state replaces the task's state」）——收集投递清单用外部数组，回调返回 undefined
@@ -120,6 +123,9 @@ export async function runDispatchPhase(
 			// 后续轮次重新选择补位——同轮重放时既有同轮 dispatched 记录本身计入活跃数，名额为 0，
 			// 只补投既有 owner，不产生第二个 owner）。
 			if (slots <= 0) continue;
+			// 建立结果缺失（防御态：两处盘面单任务串行下应一致）或建失败（已留痕）→ 不建 owner 不派
+			const built = prepared.get(file);
+			if (built === undefined || !built.ok) continue;
 			// per-dispatch background anchor（design D1：conversation-owned + background: true，
 			// 创建即落 terminal；owner 会话由它拥有，abort/idle 边界隔离，22 例同构）
 			const anchor = await tx.createTask(Anchor, null, {
@@ -137,6 +143,8 @@ export async function runDispatchPhase(
 			await configure(tx, owner.id, {
 				model: d.model,
 				instructions: OWNER_INSTRUCTIONS,
+				// owner cwd = per-dispatch 检出簇根（任务 2.3，design D4：簇内相对路径与主检出口径逐字一致）
+				cwd: dispatchOwnerCwd(file),
 				// extensions add：task-owned 会话继承拥有者会话的 agent（router 会话已 remove 回报写侧，批 R2
 				// 任务 6.11 拆分：OwnerReportExtension = report_to_router，SubagentExtension = subagent 派发面）——
 				// owner 是执行面，两个都要：派环节子代理 + 回报 router（design D15 ①②）；扫描结论提交工具
@@ -149,10 +157,12 @@ export async function runDispatchPhase(
 				round,
 				status: "dispatched",
 				// 分诊归 router（批 R1 任务 6.9，design D15 ①）：route 与理由随 to_dispatch 带入台账
-				route: candidate.route,
+			route: candidate.route,
 				...(candidate.triageReason !== undefined ? { triageReason: candidate.triageReason } : {}),
 				// 请示序号跨派单延续：信号键不撞历史 memo（理由见 router-doc.ts reportSeq 注释）
 				...(existing?.reportSeq !== undefined ? { reportSeq: existing.reportSeq } : {}),
+				// worktrees 随分派记录同一 commit 写入（任务 2.3，design D2 / D11）；strict JSON 条件展开
+				...(built.worktrees.length > 0 ? { worktrees: built.worktrees } : {}),
 			};
 			toBrief.push({
 				file,

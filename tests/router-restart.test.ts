@@ -15,10 +15,12 @@ import { Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { TaskId } from "@earendil-works/pi-durable";
 import { QuestionExtension } from "../durable-ext/question";
+import { setDispatchWorktreeBuilder } from "../durable-ext/dispatch-worktree";
 import { ensureRouterSession, RouterExtension } from "../durable-ext/router";
 import { RouterDoc } from "../durable-ext/router-doc";
 import { SubagentExtension } from "../durable-ext/subagent";
 import { chatSetup, removeTempDir } from "./support/faux-chat";
+import { fakeDispatchWorktreeBuilder } from "./support/worktree-testkit";
 import { awaitSleepingRound, context, FAUX_MODEL, nextRound, nowClock, routerRoute } from "./support/router-harness";
 import { CLASSIFICATIONS_JSON, transcriptText } from "./support/owner-harness";
 import { firstRoundSubmission } from "./support/scan-fixtures";
@@ -27,6 +29,10 @@ import { firstRoundSubmission } from "./support/scan-fixtures";
 function armFaux(faux: ReturnType<typeof fauxProvider>, route: FauxResponseStep, count = 60): void {
 	faux.setResponses(Array.from({ length: count }, () => route));
 }
+
+// 本文件不经 openRouterHarness（自建 sqlite 夹具）——worktree 建立面须显式注入假实现（批 B 硬约束：
+// 任何测试不得对真实仓执行 git fetch / worktree add；dispatch 相位在重启续跑轮会新建分派）。
+setDispatchWorktreeBuilder(fakeDispatchWorktreeBuilder());
 
 /** 临时目录 SQLite router harness（手动钟 + resume；registry 由调用方装好扩展）。 */
 async function openSqliteRouter(
