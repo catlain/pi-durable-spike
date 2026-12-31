@@ -1,0 +1,97 @@
+// PR 对账的注入接缝（change durable-router-pr-gate 批 E §4.1，任务书约束 4；形态同批 C router-pr-types.ts
+// 的 gh 执行面 / 批 B dispatch-worktree.ts 的 builder 注入——shepherd 200 行阈值从 router-pr-reconcile.ts
+// 拆出：接缝定义 + 生产实现在此，对账流程在 router-pr-reconcile.ts）。
+// 安全隔离（任务书硬约束）：gh pr view / git fetch + rev-parse / 守卫台账 CLI / worktree 清理四处一律经
+// 可注入接缝——生产 = 真实调用（真实 gh、真实 git、真实 python 台账 CLI、真实 removeDispatchWorktrees）；
+// 测试注入假实现记录入参，绝不写真实守卫台账、绝不真实 fetch、绝不触碰真实 ~/.pi/agent.worktrees。
+// 簇级 vitest 基座 fileParallelism: false（串行），模块级注入点无并发竞态；每个用例经夹具 open 覆盖注入。
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { CLUSTER_ROOT } from "./paths.ts";
+import { removeDispatchWorktrees } from "./router-worktree.ts";
+import { defaultGh, type GhRunner } from "./router-pr-types.ts";
+import { defaultGit, describeError, WORKTREE_TIMEOUT_MS } from "./worktree-git.ts";
+import type { WorktreeGitRunner } from "./worktree-types.ts";
+
+const execFileAsync = promisify(execFile);
+
+/** 台账 CLI 路径（design D13：仓级内容门台账登记入口在簇根 scripts/git-guard/；登记仓 = 进程 cwd）。 */
+export const GATE_LEDGER_SCRIPT = join(CLUSTER_ROOT, "scripts", "git-guard", "git_guard_gate_ledger.py");
+
+/** `gh pr view --json state,mergedAt,mergeCommit` 的输出形态（mergeCommit 是 {oid} 包装；未合并可为 null）。 */
+export type PrViewPayload = { state?: string; mergedAt?: string | null; mergeCommit?: { oid?: string } | null };
+
+/** 台账登记接缝（design D13）：入参 = mergeCommit 树 OID（40/64 位纯 hex，revspec 先 rev-parse 解析）与登记仓根。 */
+export type LedgerRegistrar = (treeOid: string, repoRoot: string) => Promise<{ ok: boolean; text: string }>;
+
+/** 生产台账登记：`python scripts/git-guard/git_guard_gate_ledger.py register <treeOid>`（cwd = repoRoot）。 */
+const realLedgerRegistrar: LedgerRegistrar = async (treeOid, repoRoot) => {
+	try {
+		const { stdout } = await execFileAsync("python", [GATE_LEDGER_SCRIPT, "register", treeOid], {
+			cwd: repoRoot,
+			timeout: WORKTREE_TIMEOUT_MS,
+			windowsHide: true,
+			maxBuffer: 8 * 1024 * 1024,
+		});
+		return { ok: true, text: stdout };
+	} catch (error) {
+		return { ok: false, text: describeError(error) };
+	}
+};
+
+let ledgerRegistrar: LedgerRegistrar = realLedgerRegistrar;
+
+/** 测试注入台账登记面；传 undefined 恢复生产实现。生产代码不得调用——接线在模块加载时已是真实面。 */
+export function setLedgerRegistrar(next?: LedgerRegistrar): void {
+	ledgerRegistrar = next ?? realLedgerRegistrar;
+}
+
+/** 供流程文件消费的登记入口（接缝状态的单一读取点；流程不直接持 set 面变量）。 */
+export function registerLedgerEntry(treeOid: string, repoRoot: string): Promise<{ ok: boolean; text: string }> {
+	return ledgerRegistrar(treeOid, repoRoot);
+}
+
+let viewGh: GhRunner = defaultGh;
+
+/** 测试注入 gh pr view 执行面（缺省 defaultGh）。生产代码不得调用。 */
+export function setPrViewGh(next?: GhRunner): void {
+	viewGh = next ?? defaultGh;
+}
+
+export function viewPr(args: readonly string[], cwd: string, timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
+	return viewGh(args, cwd, timeoutMs);
+}
+
+let reconcileGit: WorktreeGitRunner = defaultGit;
+
+/** 测试注入 fetch / rev-parse 的 git 执行面（缺省 defaultGit）。生产代码不得调用。 */
+export function setReconcileGit(next?: WorktreeGitRunner): void {
+	reconcileGit = next ?? defaultGit;
+}
+
+export function reconcileGitRun(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+	return reconcileGit(args, cwd, timeoutMs);
+}
+
+/** 清理重试接缝（4.2）：生产 = removeDispatchWorktrees（批 B：先岛仓后外层仓、失败返回留痕文案不抛）。 */
+export type DispatchWorktreeRemover = typeof removeDispatchWorktrees;
+
+let worktreeRemover: DispatchWorktreeRemover = removeDispatchWorktrees;
+
+/** 测试注入清理面；传 undefined 恢复生产实现。生产代码不得调用。 */
+export function setPrWorktreeRemover(next?: DispatchWorktreeRemover): void {
+	worktreeRemover = next ?? removeDispatchWorktrees;
+}
+
+export function removeDispatchWorktreesViaSeam(
+	dispatchId: string,
+	worktrees: Parameters<DispatchWorktreeRemover>[1],
+	options?: Parameters<DispatchWorktreeRemover>[2],
+): ReturnType<DispatchWorktreeRemover> {
+	return worktreeRemover(dispatchId, worktrees, options);
+}

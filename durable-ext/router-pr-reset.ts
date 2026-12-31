@@ -1,0 +1,98 @@
+// PR 打回投递与清理重试（change durable-router-pr-gate 批 E §4.1 / §4.2；design D6 审查 M1 / D11；
+// 从 router-pr-reconcile.ts 拆出——shepherd 200 行阈值：对账三态主流程留 reconcile 文件，收口侧动作在此）。
+// rejectClosedPrToOwner：CLOSED 未合并打回的理由投回 owner——程序侧通知、非 router 裁决（形态同
+// stage-gate-delivery.ts 的 missingChangeNotice：先投递后 commit，通知丢失会让 owner 无从补正、分派
+// 永久卡 awaiting_merge；requestId 带轮次 + seq 防跨轮去重碰撞）。
+// retryWorktreeCleanup：closed 且有未清理 worktrees[] 的分派补清（重试，design D11）——清理失败只写
+// cleanupNote 不阻断（分派已 closed 释放名额），下一轮 gate 对账重试；成功清空 worktrees[] 与 cleanupNote。
+// 纪律（Design Note §7「commit 回调内禁 api 级调用 / 禁 IO」）：投递在 commit 外；清理 IO（worktree
+// remove / branch -D）在 commit 外先行完成；commit 内按 file + status 复核前置状态（重放 / 竞态安全）。
+// 清理面经 router-pr-seams.ts 注入接缝（生产 = removeDispatchWorktrees，测试注入假面记录调用）。
+import type { Context } from "@earendil-works/chord/context";
+import type { DispatchRecord } from "./dispatch-record.ts";
+import { dispatchIdOf } from "./dispatch-worktree.ts";
+import type { LoopRuntime } from "./router-dispatch.ts";
+import { RouterDoc } from "./router-doc.ts";
+import { removeDispatchWorktreesViaSeam } from "./router-pr-seams.ts";
+
+/** 打回的理由投回 owner（程序侧通知，非 router 裁决；先投递后 commit 由调用方保证顺序）。 */
+export async function rejectClosedPrToOwner(
+	runtime: LoopRuntime,
+	round: number,
+	file: string,
+	record: DispatchRecord,
+	ctx: Context,
+): Promise<void> {
+	const owner = await runtime.conversation(record.ownerConversationId, ctx);
+	if (owner === undefined) return;
+	const urls = (record.prs ?? [])
+		.filter((pr) => pr.state === "open")
+		.map((pr) => pr.url ?? "")
+		.join("、");
+	await owner.submit(
+		{
+			type: "input",
+			content: [
+				`【程序侧通知 · 非 router 裁决】你对条目 ${file} 的 PR（${urls || "清单见分派记录"}）已被关闭（closed）且未合并。`,
+				"分派已按打回重置：旧 PR 记录已清空（以 note 留痕），请补正后重新经 report_to_router 请示，重走「提交 → push → 提 PR」。",
+			].join("\n"),
+			requestId: `router:pr-closed:${file}:${record.reportSeq ?? 0}:${round}`,
+			whenBusy: "followUp",
+		},
+		ctx,
+	);
+}
+
+/** 打回的台账写回（打回重置，审查 M1）：note 留痕旧 prs[] 摘要 → 清空 prs[] → 分派回 dispatched。 */
+export async function writeBackClosedDispatch(
+	runtime: LoopRuntime,
+	round: number,
+	file: string,
+	ctx: Context,
+): Promise<void> {
+	await runtime.commit(
+		async (tx) => {
+			const d = await tx.doc(RouterDoc);
+			const current = d.dispatches[file];
+			if (current === undefined || current.status !== "awaiting_merge") return undefined;
+			const summary = (current.prs ?? [])
+				.map((pr) => `${pr.repo} ${pr.url ?? ""}（${pr.state}）`)
+				.join("、");
+			current.note = `PR 被关闭未合并（打回重置，第 ${round} 轮）：旧 PR 记录 ${summary || "（空）"}；已通知 owner 补正后重新请示`;
+			delete current.prs;
+			current.status = "dispatched";
+			return undefined;
+		},
+		ctx,
+	);
+}
+
+/**
+ * closed 分派的 worktree 清理重试（4.2 后半，design D11）：清理失败只写 cleanupNote 不阻断（分派已 closed
+ * 释放名额），下一轮 gate 对账对本函数重试；成功清空 worktrees[] 与 cleanupNote。IO（worktree remove /
+ * branch -D）在 commit 外先行完成。
+ */
+export async function retryWorktreeCleanup(runtime: LoopRuntime, ctx: Context): Promise<void> {
+	const doc = await runtime.snapshot(RouterDoc, ctx);
+	const pending = Object.entries(doc?.dispatches ?? {}).filter(
+		([, record]) => record.status === "closed" && (record.worktrees?.length ?? 0) > 0,
+	);
+	for (const [file, record] of pending) {
+		const result = await removeDispatchWorktreesViaSeam(dispatchIdOf(file), record.worktrees ?? []);
+		await runtime.commit(
+			async (tx) => {
+				const d = await tx.doc(RouterDoc);
+				const current = d.dispatches[file];
+				if (current === undefined || current.status !== "closed") return undefined;
+				if (result.ok) {
+					delete current.worktrees;
+					delete current.cleanupNote;
+				} else {
+					current.cleanupNote = result.text;
+				}
+				return undefined;
+			},
+			ctx,
+		);
+	}
+}

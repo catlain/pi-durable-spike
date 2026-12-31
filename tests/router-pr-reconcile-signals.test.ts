@@ -1,0 +1,88 @@
+// PrCheck 唤醒键与 closed 清理重试测试（change durable-router-pr-gate 批 E §4.2 后半 / §4.3；
+// design D7 / D11；从 router-pr-reconcile.test.ts 拆出——shepherd 200 行阈值，对账三态在前一文件）。
+// 断言面：
+// ④ sleeping signals 含 PrCheck 键（键带轮次代数 prCheckKey(gen)，存在 awaiting_merge 分派时预接；
+//    无 awaiting_merge 不预接——投递无对象，不预接死槽位，与 awaiting_merge 不预接请示键同理）；
+// 4.2 后半：closed 且有未清理 worktrees[] 的分派补清（成功清空 worktrees 与 cleanupNote / 失败只写
+//    cleanupNote 留痕不阻断、下一轮对账重试）。
+// 隔离纪律同 router-pr-reconcile.test.ts（夹具假接缝单源 pr-reconcile-testkit）。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPrViewGh, setPrWorktreeRemover } from "../durable-ext/router-pr-seams";
+import {
+	awaitingMergeRecord,
+	context,
+	fakePrViewGh,
+	fakePrWorktreeRemover,
+	openRoundWithPreset,
+	presetDispatch,
+	prRecord,
+	restorePrReconcileFakes,
+} from "./support/pr-reconcile-testkit";
+import { awaitSleepingRound, dispatchOf, nextRound, openRouterHarness } from "./support/router-harness";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	restorePrReconcileFakes();
+});
+
+describe("sleeping signals 的 PrCheck 键（4.3，design D7）", () => {
+	it("④ 有 awaiting_merge 分派：入睡预接 PrCheck 键（键带轮次代数 pr-check@3）", async () => {
+		const opened = await openRouterHarness();
+		await awaitSleepingRound(opened.harness, opened.taskId, 2);
+		setPrViewGh(fakePrViewGh({ state: "OPEN" }));
+		const { signals } = await openRoundWithPreset(opened, awaitingMergeRecord([prRecord()]));
+		expect(signals).toContainEqual({ signal: "workbench.pr-check", key: "pr-check@3" });
+		await opened.harness.close(context);
+	});
+
+	it("④ 无 awaiting_merge 分派：入睡不预接 PrCheck 键（dispatched 分派不是对账对象，预接即死槽位）", async () => {
+		const opened = await openRouterHarness();
+		await awaitSleepingRound(opened.harness, opened.taskId, 2);
+		const { signals } = await openRoundWithPreset(opened, {
+			status: "dispatched",
+			reportSeq: 1,
+		});
+		expect(signals.some((s) => s.signal === "workbench.pr-check")).toBe(false);
+		await opened.harness.close(context);
+	});
+});
+
+describe("closed 分派清理重试 retryWorktreeCleanup（4.2 后半，design D11）", () => {
+	it("成功：remover 被调（dispatchId + worktrees 全集）、worktrees 与 cleanupNote 清空", async () => {
+		const opened = await openRouterHarness();
+		await awaitSleepingRound(opened.harness, opened.taskId, 2);
+		const removerCalls: string[] = [];
+		setPrWorktreeRemover(fakePrWorktreeRemover({ calls: removerCalls }));
+		await presetDispatch(opened, {
+			status: "closed",
+			worktrees: [
+				{ repoRoot: "/fake/main-repo", path: "/fake/wt/main", branch: "workbench/20261231-000000-aa-agent" },
+			],
+			cleanupNote: "上一次清理失败留痕（注入）",
+		});
+		await nextRound(opened.harness, opened.taskId);
+		await awaitSleepingRound(opened.harness, opened.taskId, 3);
+		expect(removerCalls).toEqual(["c:1"]); // dispatchId = backlog 文件 basename 去 .md（c.md → c）
+		const record = await dispatchOf(opened, "c.md");
+		expect(record?.worktrees).toBeUndefined();
+		expect(record?.cleanupNote).toBeUndefined();
+		await opened.harness.close(context);
+	});
+
+	it("失败：cleanupNote 留痕（清理失败不阻断、下一轮对账重试）、worktrees 保留", async () => {
+		const opened = await openRouterHarness();
+		await awaitSleepingRound(opened.harness, opened.taskId, 2);
+		setPrWorktreeRemover(fakePrWorktreeRemover({ ok: false, text: "fake 清理失败（注入）：worktree remove 被占用" }));
+		const worktrees = [
+			{ repoRoot: "/fake/main-repo", path: "/fake/wt/main", branch: "workbench/20261231-000000-aa-agent" },
+		];
+		await presetDispatch(opened, { status: "closed", worktrees });
+		await nextRound(opened.harness, opened.taskId);
+		await awaitSleepingRound(opened.harness, opened.taskId, 3);
+		const record = await dispatchOf(opened, "c.md");
+		expect(record).toMatchObject({ status: "closed" });
+		expect(record?.cleanupNote).toContain("fake 清理失败（注入）");
+		expect(record?.worktrees).toEqual(worktrees);
+		await opened.harness.close(context);
+	});
+});

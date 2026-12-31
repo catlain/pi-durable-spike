@@ -17,7 +17,15 @@ import { ResetEntry } from "@earendil-works/pi-durable";
 import { Answer, QuestionsDoc } from "./question-store.ts";
 import { realignRouterCwd } from "./router-cwd.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
-import { GateRequest, gateRequestKey, ROUTER_PERIOD_MS, RouterDoc, wakeKey } from "./router-doc.ts";
+import {
+	GateRequest,
+	gateRequestKey,
+	PrCheck,
+	prCheckKey,
+	ROUTER_PERIOD_MS,
+	RouterDoc,
+	wakeKey,
+} from "./router-doc.ts";
 
 /**
  * 每轮 reset 携带的 handoff 文本（design D10：active context 从 pi.reset 起算时给下一轮的引导）。
@@ -85,6 +93,12 @@ export async function enterSleep(
 			// 的死槽位）——都不再收 owner 请示驱动，不预接。
 			.filter(([, record]) => record.status !== "closed" && record.status !== "awaiting_merge")
 			.map(([file, record]) => GateRequest.key(gateRequestKey(file, (record.reportSeq ?? 0) + 1, gen))),
+		// PR 对账提前唤醒键（批 E §4.3，design D7）：存在 awaiting_merge 分派时预接 PrCheck 键（POST
+		// /api/pr-check 投递方按 doc.round 现值取同代数键）——审查会话合并 PR 后 curl 即提前唤醒对账；
+		// 无 awaiting_merge 不预接（投递无对象，同上文不预接死槽位的理）。
+		...(Object.values(doc?.dispatches ?? {}).some((record) => record.status === "awaiting_merge")
+			? [PrCheck.key(prCheckKey(gen))]
+			: []),
 	];
 	// ③ 同一 commit：doc.round / doc.nextScanAt 与 checkpoint 轮次同事务写入（design D8 的 round 计数入状态
 	// doc；每轮 sleeping 时 doc.round === checkpoint.round，无双写漂移；doc.round 也是信号键的代数）。提前唤醒的

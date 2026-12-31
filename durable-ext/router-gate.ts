@@ -13,6 +13,8 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DispatchRecord } from "./dispatch-record.ts";
+import { reconcilePrStates } from "./router-pr-reconcile.ts";
+import { retryWorktreeCleanup } from "./router-pr-reset.ts";
 import { realignRouterCwd } from "./router-cwd.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { DEFAULT_ROUTER_CWD, RouterDoc } from "./router-doc.ts";
@@ -36,6 +38,11 @@ export async function runGatePhase(runtime: LoopRuntime, round: number, ctx: Con
 	// ⓪ 崩溃兑底（批 D §3.6，design D4）：上一轮阶段命令 run 后崩溃可能把 router cwd 遗留在检出根——
 	// gate 相位开头无条件校回扫描根（幂等 configure，configure 即写不读旧值）
 	await realignRouterCwd(runtime, conversationId, ctx);
+	// ⓪.5 PR 状态对账 + closed 分派清理重试（批 E §4.1 / §4.2，design D7 / D11）：提前唤醒（POST
+	// /api/pr-check 投 PrCheck）的轮转直入 gate——先对账 awaiting_merge 分派（merged 登记 / CLOSED 打回），
+	// 再处理请示裁决（下方 awaiting 筛选在本对账之后，顺序即 spec「先对账再处理请示」）
+	await reconcilePrStates(runtime, round, ctx);
+	await retryWorktreeCleanup(runtime, ctx);
 	const awaiting = Object.entries(doc.dispatches).filter(
 		([, record]) => record.status === "awaiting_gate" && record.reportSeq !== undefined,
 	);

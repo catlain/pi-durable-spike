@@ -21,6 +21,7 @@ import {
 import { ensureRouterSession } from "../../durable-ext/router";
 import { setDispatchWorktreeBuilder } from "../../durable-ext/dispatch-worktree";
 import { setDispatchPublisher } from "../../durable-ext/gate-publish";
+import { installDefaultPrReconcileFakes } from "./pr-reconcile-testkit";
 import { RouterDoc, type DispatchRecord } from "../../durable-ext/router-doc";
 import type { ScanSubmissionRecord } from "../../durable-ext/scan-contract";
 import { waitFor, textOf } from "./faux-chat";
@@ -64,11 +65,12 @@ export async function openRouterHarness(
 		readonly scanSubmission?: ScanSubmissionRecord;
 	} = {},
 ): Promise<RouterOpened> {
-	// worktree 建立面 / publisher 默认注入假实现（批 B / 批 D 任务书硬约束：任何测试不得对真实仓执行
-	// git fetch / worktree add / push，不得调真实 gh）。需要定制（调用记录 / 失败注入 / 定制记录）的用例
-	// 在 open 之后再 setDispatchWorktreeBuilder / setDispatchPublisher 覆盖。
+	// worktree 建立面 / publisher / PR 对账接缝默认注入假实现（批 B / 批 D / 批 E 任务书硬约束：任何测试
+	// 不得对真实仓执行 git fetch / worktree add / push，不得调真实 gh，不得写真实守卫台账，不得触碰真实
+	// ~/.pi/agent.worktrees）。需要定制（调用记录 / 失败注入 / 定制记录）的用例在 open 之后 set* 覆盖。
 	setDispatchWorktreeBuilder(fakeDispatchWorktreeBuilder());
 	setDispatchPublisher(fakeDispatchPublisher());
+	installDefaultPrReconcileFakes();
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);

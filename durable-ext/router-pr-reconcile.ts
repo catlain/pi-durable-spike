@@ -1,0 +1,138 @@
+// PR 状态对账（change durable-router-pr-gate 批 E §4.1 / §4.2；design D7 / D13 / D6 审查 M1 / D11）。
+// reconcilePrStates（gate 相位开头调用，realignRouterCwd 之后、awaiting_gate 筛选之前）：对
+// status === "awaiting_merge" 分派的 prs[] 中 state === "open" 的 PR 逐条 `gh pr view <url> --json
+// state,mergedAt,mergeCommit`（带超时）三态幂等——OPEN 保持不动；MERGED 记 mergedAt / mergeCommit 且
+// 合并树先登记进内容门台账（fetch origin + rev-parse 解析纯树 OID + 台账 CLI register，design D13；登记
+// 失败留痕、PR 保持 open 下一轮重试——merged 但未登记不进后续处置）；CLOSED 未合并按打回重置（审查 M1：
+// note 留痕旧 prs[] 摘要 → 清空 prs[] → 分派回 dispatched + 理由投回 owner，先投递后 commit——投递与
+// 打回写回在 router-pr-reset.ts）。
+// gh 报错只留痕不改状态、下一轮重试（不静默判 merged）。全部 PR merged 时停在「状态已更新 + 台账已登记」，
+// 归档 / 收口处置由批 F §5 / 批 G §6 在「prs[] 全 merged」处接线（本批不接，见写回后的接点注释）。
+// 纪律（Design Note §7「commit 回调内禁 api 级调用 / 禁 IO」）：gh / fetch / 台账全部 IO 在 durable
+// commit 之外先行完成；commit 内按 file + status 复核前置状态（重放 / 竞态安全）。注入接缝（gh pr view /
+// git fetch / 台账 CLI）在 router-pr-seams.ts（生产 = 真实调用，测试注入假实现记录入参）。
+import type { Context } from "@earendil-works/chord/context";
+import type { DispatchRecord, PrRecord } from "./dispatch-record.ts";
+import type { LoopRuntime } from "./router-dispatch.ts";
+import { RouterDoc } from "./router-doc.ts";
+import { registerLedgerEntry, reconcileGitRun, viewPr, type PrViewPayload } from "./router-pr-seams.ts";
+import { GH_TIMEOUT_MS } from "./router-pr-types.ts";
+import { rejectClosedPrToOwner, writeBackClosedDispatch } from "./router-pr-reset.ts";
+import { describeError, WORKTREE_TIMEOUT_MS } from "./worktree-git.ts";
+
+/**
+ * gate 相位开头的 PR 状态对账（4.1 / 4.2，design D7）：逐条 awaiting_merge 分派对账（IO 先行、写回在
+ * 各自 commit 内）；提前唤醒（POST /api/pr-check 投 PrCheck 信号）的轮转直入 gate 先对账、再处理请示
+ * （router-gate.ts 接线顺序保证）。无 awaiting_merge 分派 = 零 IO 直接返回（夹具与既有链路零开销）。
+ */
+export async function reconcilePrStates(runtime: LoopRuntime, round: number, ctx: Context): Promise<void> {
+	const doc = await runtime.snapshot(RouterDoc, ctx);
+	const pending = Object.entries(doc?.dispatches ?? {}).filter(([, record]) => record.status === "awaiting_merge");
+	for (const [file, record] of pending) {
+		await reconcileOneDispatch(runtime, round, file, record, ctx);
+	}
+}
+
+/** 单条分派对账（三态分流 + 写回；口径见文件头）。 */
+async function reconcileOneDispatch(
+	runtime: LoopRuntime,
+	round: number,
+	file: string,
+	record: DispatchRecord,
+	ctx: Context,
+): Promise<void> {
+	const prs = record.prs ?? [];
+	const open = prs.filter((pr) => pr.state === "open" && typeof pr.url === "string" && pr.url !== "");
+	// 无 open PR（全部已终态或空清单）：merged 已登记的等「全部 merged」处置（批 F §5 / 批 G §6 接线），无动作
+	if (open.length === 0) return;
+	const merged: PrRecord[] = [];
+	const failures: string[] = [];
+	let closedUnmerged = false;
+	for (const pr of open) {
+		try {
+			const { stdout } = await viewPr(
+				["pr", "view", pr.url!, "--json", "state,mergedAt,mergeCommit"],
+				pr.repoRoot,
+				GH_TIMEOUT_MS,
+			);
+			const payload = JSON.parse(stdout) as PrViewPayload;
+			if (payload.state === "OPEN") {
+				continue; // open 保持不动（awaiting_merge 继续等用户合并）
+			}
+			if (payload.state === "MERGED") {
+				// merged → 先 fetch + 台账登记合并树（design D13，审查 B1）；登记失败 PR 保持 open 下一轮重试
+				const outcome = await registerMergedTree(payload, pr.repoRoot);
+				if (!outcome.ok) {
+					failures.push(`${pr.url}: ${outcome.text}`);
+					continue;
+				}
+				merged.push({
+					...pr,
+					state: "merged",
+					...(payload.mergedAt ? { mergedAt: payload.mergedAt } : {}),
+					mergeCommit: payload.mergeCommit?.oid ?? "",
+				});
+				continue;
+			}
+			if (payload.state === "CLOSED") {
+				closedUnmerged = true; // 关闭未合并（gh 对 merged PR 返回 MERGED）→ 打回重置（审查 M1）
+				continue;
+			}
+			failures.push(`${pr.url}: gh pr view 返回未知 state「${String(payload.state)}」（按不变处理）`);
+		} catch (error) {
+			// gh 报错只留痕不改状态、下一轮重试（design D7；不静默判 merged）
+			failures.push(`${pr.url}: ${describeError(error)}`);
+		}
+	}
+	if (failures.length > 0) {
+		console.error(`[router] 条目 ${file} PR 状态对账未完成（保持原状，下一轮重试）：\n${failures.join("\n")}`);
+		runtime.report(new Error(`条目 ${file} PR 对账 ${failures.length} 条未完成（gh 报错或台账登记失败），PR 状态不变、下一轮重试`));
+	}
+	if (closedUnmerged) {
+		// 打回重置（design D6 审查 M1）：先投递后 commit（通知丢失会让 owner 无从补正、分派永久卡
+		// awaiting_merge）；commit 内按 status 复核，打回覆盖本轮 merged 写回（顺序在先的登记不回滚——
+		// 台账 append-only 的防御动作，与 PR 后续存亡无关）
+		await rejectClosedPrToOwner(runtime, round, file, record, ctx);
+		await writeBackClosedDispatch(runtime, round, file, ctx);
+		return;
+	}
+	if (merged.length === 0) return;
+	await runtime.commit(
+		async (tx) => {
+			const d = await tx.doc(RouterDoc);
+			const current = d.dispatches[file];
+			if (current === undefined || current.status !== "awaiting_merge") return undefined;
+			// 按 url 合并写回（既有非 open 记录原样保留）；全部 PR merged 时停在状态已更新 + 台账已登记——
+			// 「prs[] 全 merged」的归档 / 收口处置由批 F §5（change）/ 批 G §6（quick_fix）在此接续
+			current.prs = (current.prs ?? []).map((pr) => merged.find((m) => m.url === pr.url) ?? pr);
+			return undefined;
+		},
+		ctx,
+	);
+}
+
+/**
+ * merged → 合并树台账登记（design D13）：`git fetch origin`（在 PR 的主检出侧 repoRoot 执行）→
+ * `git rev-parse <mergeCommit>^{tree}` 解析纯树 OID（台账 CLI 只收 40/64 位小写 hex，不收 revspec）→
+ * `register <treeOid>`（登记仓 = repoRoot：岛仓 PR 登记岛仓台账、外层仓 PR 登记外层仓台账）。
+ * 任一步失败返回 ok=false 全文留痕（调用方归入 failures，PR 保持 open 下一轮重试）。
+ */
+async function registerMergedTree(
+	payload: PrViewPayload,
+	repoRoot: string,
+): Promise<{ ok: true; treeOid: string } | { ok: false; text: string }> {
+	const commitOid = payload.mergeCommit?.oid;
+	if (typeof commitOid !== "string" || commitOid === "") {
+		return { ok: false, text: "gh pr view 未回 mergeCommit.oid，无法登记合并树（下一轮重试）" };
+	}
+	try {
+		await reconcileGitRun(["fetch", "origin"], repoRoot, WORKTREE_TIMEOUT_MS);
+		const { stdout } = await reconcileGitRun(["rev-parse", `${commitOid}^{tree}`], repoRoot, WORKTREE_TIMEOUT_MS);
+		const treeOid = stdout.trim();
+		const ledger = await registerLedgerEntry(treeOid, repoRoot);
+		if (!ledger.ok) return { ok: false, text: `台账登记失败（下一轮重试）：${ledger.text}` };
+		return { ok: true, treeOid };
+	} catch (error) {
+		return { ok: false, text: `fetch / rev-parse 失败（下一轮重试）：${describeError(error)}` };
+	}
+}

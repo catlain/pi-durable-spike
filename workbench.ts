@@ -10,6 +10,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Harness, defineDoc, configure, LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
 import { expandCommand } from "./durable-ext/prompt-templates.ts";
 import { handleQuestionRequest } from "./durable-ext/question-http.ts";
+import { handlePrCheckRequest } from "./durable-ext/router-pr-http.ts";
 import { ensureRouterSession } from "./durable-ext/router.ts";
 import { OwnerReportExtension } from "./durable-ext/subagent.ts";
 import { RouterScanSubmitExtension } from "./durable-ext/router-submit.ts";
@@ -139,6 +140,8 @@ createServer(async (req, res) => {
 	try {
 		// 问用户通道：GET /api/questions、POST /api/questions/:id/answer（change §2a 任务 2.3）
 		if (await handleQuestionRequest(req, res, { harness, context })) return;
+		// PR 对账提前唤醒：POST /api/pr-check（批 E §4.4，design D7；实现在新模块，此处只接线）
+		if (await handlePrCheckRequest(req, res, { harness, context })) return;
 		if (req.method === "GET" && url.pathname === "/") {
 			res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
 			return res.end(frontendHint);
