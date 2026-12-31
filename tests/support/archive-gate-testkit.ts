@@ -72,13 +72,19 @@ export function fakeArchiveGit(
 }
 
 /** 归档命令的 faux 路由（形态同 stage-gate-testkit.ts stageRoute 的命令段）：「【合并后归档」标记 →
- * 裁决应答（对象 = submit_ruling 工具调用 / 字符串 = 纯文本不提交）；toolResult 回确认。 */
-export function archiveRoute(ruling: RulingToolArgs | string): FauxResponseStep {
-	return (request) => {
+ * 裁决应答（对象 = submit_ruling 工具调用 / 字符串 = 纯文本不提交）；toolResult 回确认。
+ * observeCommand（批 I 任务 8.5 补缺）：命令段时点的观测回调（async 支持读 AgentDoc）——configure
+ * （submit 前完成）之后、结算校回之前执行，观测 router 会话 agent cwd 的提交前中间态。 */
+export function archiveRoute(
+	ruling: RulingToolArgs | string,
+	observeCommand?: () => Promise<void> | void,
+): FauxResponseStep {
+	return async (request) => {
 		const last = [...request.messages].reverse().find((message) => message.role !== "system");
 		if (last?.role === "toolResult") return fauxAssistantMessage("收到，继续。");
 		const text = textOf(last as { role: string; content: unknown } | undefined);
 		if (text?.includes("【合并后归档")) {
+			await observeCommand?.();
 			if (typeof ruling === "string") return fauxAssistantMessage(ruling);
 			return fauxAssistantMessage([fauxToolCall("submit_ruling", ruling as never)], { stopReason: "toolUse" });
 		}
@@ -106,6 +112,8 @@ export type ArchiveRoundOptions = {
 	/** git / gh 调用记录（用例传入收集）。 */
 	readonly gitCalls?: string[];
 	readonly ghCalls?: string[];
+	/** 归档命令时点的观测回调（批 I 任务 8.5 补缺；runArchiveRound 绑定 opened 后传给 archiveRoute）。 */
+	readonly observeCommand?: (opened: RouterOpened) => Promise<void> | void;
 };
 
 /**
@@ -119,7 +127,10 @@ export async function runArchiveRound(
 	await awaitSleepingRound(opened.harness, opened.taskId, 2);
 	setReconcileGit(options.git ?? fakeArchiveGit({ calls: options.gitCalls }));
 	setArchiveGh(options.gh ?? fakeArchiveGh({ calls: options.ghCalls }));
-	opened.faux.setResponses(Array.from({ length: 60 }, () => archiveRoute(options.ruling)));
+	const observe = options.observeCommand;
+	opened.faux.setResponses(
+		Array.from({ length: 60 }, () => archiveRoute(options.ruling, observe === undefined ? undefined : () => observe(opened))),
+	);
 	if (options.archiveDirect === true) {
 		await opened.harness.commit(async (tx) => {
 			(await tx.doc(RouterDoc)).archiveDirect = true;

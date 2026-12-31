@@ -10,8 +10,9 @@ import { chmodSync, mkdirSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { executeCommitPlan, invalidPathReason } from "../durable-ext/router-commit";
+import { executeCommitPlan, invalidPathReason, COMMIT_TIMEOUT_MS } from "../durable-ext/router-commit";
 import { gitStatusClean, lastCommitSubject, makeGitBacklogEntry } from "./support/git-fixture";
+import { spyGit } from "./support/worktree-testkit";
 import { tempDirRegistry } from "./support/temp-dir-testkit";
 
 /** 临时目录登记（实现单源 tests/support/temp-dir-testkit.ts，afterEach 统一清理）。 */
@@ -106,5 +107,29 @@ describe("executeCommitPlan（提交计划由程序执行，design D15 ⑤）", 
 		const result = await executeCommitPlan({ files: [file], message: "x" }, { allowRoot: bare, timeoutMs: 30_000 });
 		expect(result.ok).toBe(false);
 		expect(result.text).toContain("定位文件所在仓失败");
+	});
+
+	it("超时透传（批 I 任务 8.7 等价覆盖补锚）：runGit 收到的 timeoutMs = 注入值；缺省 = COMMIT_TIMEOUT_MS", async () => {
+		const cwd = tempDir("durable-commit-timeout-");
+		const entryPath = makeGitBacklogEntry(cwd, "c.md");
+		// 注入：每个 git 调用（rev-parse 定位 / add / commit / status 校验）都带同一注入值
+		const injected: { args: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number }[] = [];
+		const result = await executeCommitPlan(
+			{ files: [entryPath], message: "feat: 超时注入" },
+			{ allowRoot: cwd, timeoutMs: 1234, runGit: spyGit(injected) },
+		);
+		expect(result.ok).toBe(true);
+		expect(injected.length).toBeGreaterThan(0);
+		expect(injected.every((call) => call.timeoutMs === 1234)).toBe(true);
+		// 缺省：不传 timeoutMs → COMMIT_TIMEOUT_MS（守卫钩子 vitest 段可能很慢，router-commit.ts:37）
+		const defaulted: { args: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number }[] = [];
+		const entry2 = makeGitBacklogEntry(cwd, "d.md");
+		const result2 = await executeCommitPlan(
+			{ files: [entry2], message: "feat: 缺省超时" },
+			{ allowRoot: cwd, runGit: spyGit(defaulted) },
+		);
+		expect(result2.ok).toBe(true);
+		expect(defaulted.length).toBeGreaterThan(0);
+		expect(defaulted.every((call) => call.timeoutMs === COMMIT_TIMEOUT_MS)).toBe(true);
 	});
 });
