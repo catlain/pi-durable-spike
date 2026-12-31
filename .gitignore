@@ -22,3 +22,4 @@ slow-task.mjs
 01-stock-example.ts
 ws-real/
 examples/
+coverage/
