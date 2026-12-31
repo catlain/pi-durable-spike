@@ -48,6 +48,8 @@ export async function pushAndCreatePrs(
 	const runGh: GhRunner = options.runGh ?? defaultGh;
 	const gitTimeoutMs = options.gitTimeoutMs ?? WORKTREE_TIMEOUT_MS;
 	const ghTimeoutMs = options.ghTimeoutMs ?? GH_TIMEOUT_MS;
+	// PR 阶段（design D9 批 F：工作链路缺省 work；归档链路传 archive）
+	const phase = options.phase ?? "work";
 	const prs: PrOutcome[] = [];
 	const lines: string[] = [];
 	const tmpDir = mkdtempSync(join(tmpdir(), "durable-pr-"));
@@ -76,7 +78,7 @@ export async function pushAndCreatePrs(
 					repo: target.slug,
 					repoRoot: target.repoRoot,
 					branch: target.branch,
-					phase: "work",
+					phase,
 					...(number !== undefined ? { number } : {}),
 					url,
 					state: "open",

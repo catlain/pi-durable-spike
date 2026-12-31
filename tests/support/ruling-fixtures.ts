@@ -78,8 +78,33 @@ export const VERIFY_REJECT = (seq = 1): RulingToolArgs => ({
 	reason: "测试未跑通，先补验证。",
 });
 
-// ARCHIVE_APPROVE / ARCHIVE_REJECT 已随批 D §3.5 删除（archive 命令移出 verify 链后零消费；批 F 归档链路
-// 接线时按新形态重加）。
+/**
+ * 合并后归档的裁决应答（批 F §5 重加，design D9；批 D 删版的 ARCHIVE_APPROVE / ARCHIVE_REJECT 按新链路
+ * 重加）：分派 awaiting_merge 上的归档裁决——approve 不附 commit（归档提交由 /opsx-archive 命令自身在归档
+ * 检出完成，validateRuling 归档分支走 next 必填）；reject 写清归档缺什么。
+ */
+export const ARCHIVE_APPROVE = (seq = 1): RulingToolArgs => ({
+	file: "c.md",
+	seq,
+	decision: "approve",
+	reason: "归档完成：delta 已 sync、change 已移入 archive、挂账已核销。",
+	next: "归档产物已提交在归档分支，等待程序 push 与提 PR。",
+});
+export const ARCHIVE_REJECT = (seq = 1): RulingToolArgs => ({
+	file: "c.md",
+	seq,
+	decision: "reject",
+	reason: "spec sync 未做全，change 目录残留 delta。",
+});
+
+/** 合并后归档的 ask_user 裁决（批 F 返修，design D9 补段：同 reject 打回重置，reason 带 question）。 */
+export const ARCHIVE_ASK_USER = (seq = 1): RulingToolArgs => ({
+	file: "c.md",
+	seq,
+	decision: "ask_user",
+	reason: "归档足迹的取舍与 ADR 约定冲突，判不了。",
+	question: "挂账核销未完成，是先补核销再归档，还是先归档、核销挂账留待后续？",
+});
 
 /**
  * done 完成检查的 approve（批 R1 任务 6.10，design D15 ④⑤；6.20 起为 submit_ruling 参数）：

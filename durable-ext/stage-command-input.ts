@@ -74,3 +74,24 @@ export function stageCommandInput(
 	];
 	return `${lines.join("\n")}\n\n${GATE_CONTRACT}`;
 }
+
+/**
+ * 合并后归档命令提交文本（批 F §5.2，design D9）：归档由对账在「工作 PR 全 merged」后触发（非 owner
+ * 请示）——前缀不是请示事实，而是归档语境说明（工作 PR 已全部合并、当前工作目录即归档检出根）；
+ * 注记与输出契约尾段与阶段命令同款（STAGE_ROLE_NOTE：router 只做判断，归档沉淀写入按命令提示词执行；
+ * GATE_CONTRACT：裁决经 submit_ruling 提交——归档 approve 不附 commit，见契约口径段）。
+ */
+export function archiveCommandInput(round: number, file: string, change: string, command: string): string {
+	const lines = [
+		`【合并后归档 · 第 ${round} 轮】backlog 条目 ${file} 的工作 PR 已全部合并。请按下方命令展开提示词，对 change「${change}」运行归档（含 delta→主 spec sync、change 移入 archive、挂账核销与执行门提交；沉淀写入按命令提示词执行，当前工作目录即本分派的归档检出根）；命令运行完成后按输出契约在最末尾给出裁决。`,
+		`- 条目：${file}`,
+		`- change：${change}`,
+		`- 归档语境：本次命令由程序在合并后触发；你只做归档判断与命令要求的写入，SHALL NOT 运行 git push / gh pr merge（归档分支的推送与提 PR 由程序在你 approve 后执行）。`,
+		"",
+		STAGE_ROLE_NOTE,
+		"",
+		"── 以下为命令展开提示词（与用户敲同一命令得到的文本一致）──",
+		command,
+	];
+	return `${lines.join("\n")}\n\n${GATE_CONTRACT}`;
+}

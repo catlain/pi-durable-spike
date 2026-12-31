@@ -13,6 +13,7 @@
 // git fetch / 台账 CLI）在 router-pr-seams.ts（生产 = 真实调用，测试注入假实现记录入参）。
 import type { Context } from "@earendil-works/chord/context";
 import type { DispatchRecord, PrRecord } from "./dispatch-record.ts";
+import { maybeStartArchiveFlow } from "./router-archive-gate.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
 import { registerLedgerEntry, reconcileGitRun, viewPr, type PrViewPayload } from "./router-pr-seams.ts";
@@ -43,8 +44,12 @@ async function reconcileOneDispatch(
 ): Promise<void> {
 	const prs = record.prs ?? [];
 	const open = prs.filter((pr) => pr.state === "open" && typeof pr.url === "string" && pr.url !== "");
-	// 无 open PR（全部已终态或空清单）：merged 已登记的等「全部 merged」处置（批 F §5 / 批 G §6 接线），无动作
-	if (open.length === 0) return;
+	// 无 open PR（全部已终态或空清单）：全 merged 的重试路径也进归档判定（批 F §5 接线；崩溃重放兜底——
+	// 上一轮写回已落盘但归档流程未跑完时，本轮从这里继续，幂等判定在 maybeStartArchiveFlow 内部）
+	if (open.length === 0) {
+		await maybeStartArchiveFlow(runtime, round, file, ctx);
+		return;
+	}
 	const merged: PrRecord[] = [];
 	const failures: string[] = [];
 	let closedUnmerged = false;
@@ -109,6 +114,11 @@ async function reconcileOneDispatch(
 		},
 		ctx,
 	);
+	// 批 F §5 接线点（design D9）：写回落定「工作 PR 全 merged」后触发合并后归档——归档流程内部
+	// re-snapshot 判定 route / archive 幂等 / 分层（quick_fix 与 archive PR 已存在的分派不进，收口归批 G）。
+	// 选写回 commit 后而非写回前：doc 落盘 merged 状态后归档流程读到的才是终态（先归档后写回会读到旧 prs）；
+	// 崩溃重放安全——写回已落盘时重放从判定的幂等分支走（分支已存在 → switch 不带 -c；PR 已在 → 复用 URL）。
+	await maybeStartArchiveFlow(runtime, round, file, ctx);
 }
 
 /**

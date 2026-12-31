@@ -15,7 +15,7 @@ import type { DispatchRecord } from "./dispatch-record.ts";
  */
 export const GATE_CONTRACT = `## 裁决提交方式（必须遵守）
 判断完成后，调用 submit_ruling 工具提交裁决：file = 本请示条目的 backlog 文件名、seq = 本请示序号（见上方请示事实），decision / reason 必填，next / question / commit 按下方口径选填。程序逐条校验：被拒不等于失败——按返回的问题逐条修正后重新调用，直到返回 ok；未成功提交 = 本次请示留待下次唤醒重试。非 ask_user 时不要填 question（填了会被忽略并在回执说明）。
-口径：approve = 放行（进入下一阶段；或对阻塞 / 裁决请示给出可执行的处置意见，写在 next，approve 必填 next）；reject = 打回，reason 必须写清缺什么、要补什么（next 可选）；ask_user = 按四大原则判不了或与既往决策冲突，question 必填（要问用户的问题，含背景与候选方向）。commit 仅两种形态的 approve 填写且必填：完成检查（请示类型 done）与 stage_done(apply) 的 verify 通过——files 只列本条目产物（绝对路径、排除他方在途改动），message 是提交说明——提交由程序执行，你不运行 git；其余裁决（含其余阶段放行）不要填 commit。只对本次请示作裁决。`;
+口径：approve = 放行（进入下一阶段；或对阻塞 / 裁决请示给出可执行的处置意见，写在 next，approve 必填 next）；reject = 打回，reason 必须写清缺什么、要补什么（next 可选）；ask_user = 按四大原则判不了或与既往决策冲突，question 必填（要问用户的问题，含背景与候选方向）。commit 仅两种形态的 approve 填写且必填：完成检查（请示类型 done）与 stage_done(apply) 的 verify 通过——files 只列本条目产物（绝对路径、排除他方在途改动），message 是提交说明——提交由程序执行，你不运行 git；其余裁决（含其余阶段放行与合并后归档）不要填 commit。合并后归档的裁决（分派处于 awaiting_merge、输入为归档命令）：approve 必填 next 写归档结论说明——归档提交由 /opsx-archive 命令自身在归档检出完成，你 SHALL NOT 运行 git push / gh pr merge（推送与提 PR 由程序在你 approve 后执行）；reject 的 reason 写清归档缺什么、要补什么。只对本次请示作裁决。`;
 
 /** 阶段裁决三态（design D6）。 */
 export type GateDecision = "approve" | "reject" | "ask_user";
@@ -78,11 +78,15 @@ const nonEmpty = (value: unknown): value is string => typeof value === "string" 
  * 裁决提交的标准校验（design D17 标准单源）：逐条规则校验，每条违反生成一条精确到字段的中文错误
  * （全部累积返回，不首错即停，模型一次拿到完整修正清单）；全部通过才输出规整后的 ValidatedRuling
  * （strict JSON 安全：无值键不落）。规则：
- * - file 的分派记录存在（ctx.record）、状态 awaiting_gate、record.reportSeq === seq；
+ * - file 的分派记录存在（ctx.record）、状态 awaiting_gate（owner 已请示待裁决）或 awaiting_merge
+ *   （合并后归档待裁决——design D9 批 F §5.2：分派在 PR 全 merged 后触发归档命令，此时归档裁决
+ *   复用 record.ruling 载体，报告 seq 与「本轮」锚定不变；publishAndMarkAwaitingMerge 已清空旧裁决）、
+ *   record.reportSeq === seq；
  * - decision 三选一；reason 非空且 ≤ 500 字；
  * - ask_user → question 非空；非 ask_user 时 question 忽略（空串视同未填，回执由工具说明）；
- * - approve 且请示类型 done 或 stage_done(apply)（verify 通过，任务 3.3）→ commit 必填：files 非空数组、
- *   每项是绝对路径且文件存在、message 非空；
+ * - approve 且分派 awaiting_gate 且请示类型 done 或 stage_done(apply)（verify 通过，任务 3.3）→ commit
+ *   必填：files 非空数组、每项是绝对路径且文件存在、message 非空；awaiting_merge（归档语境）的 approve
+ *   不要求 commit——归档提交由 /opsx-archive 命令自身在归档检出完成（design D9）——走 next 必填分支；
  * - approve 且其他请示类型 → next 非空；reject → next 可选。
  */
 export function validateRuling(payload: RulingPayload, ctx: RulingContext): RulingVerdict {
@@ -94,11 +98,13 @@ export function validateRuling(payload: RulingPayload, ctx: RulingContext): Ruli
 		errors.push(`seq 必须是整数（本请示序号），收到 ${JSON.stringify(seq ?? null)}`);
 	}
 	const record = ctx.record;
+	// awaiting_merge 上的裁决 = 合并后归档裁决（design D9 批 F §5.2）；其余非 awaiting_gate 状态照旧拒绝
+	const isArchiveRuling = record?.status === "awaiting_merge";
 	if (record === undefined) {
 		errors.push(`file「${file === "" ? "…" : file}」没有对应的分派记录（未派单或已收口）`);
 	} else {
-		if (record.status !== "awaiting_gate") {
-			errors.push(`分派状态必须为 awaiting_gate（owner 已请示待裁决），当前 ${record.status}`);
+		if (record.status !== "awaiting_gate" && !isArchiveRuling) {
+			errors.push(`分派状态必须为 awaiting_gate（owner 已请示待裁决）或 awaiting_merge（合并后归档待裁决），当前 ${record.status}`);
 		}
 		if (record.reportSeq !== seq) {
 			errors.push(`seq 必须等于当前请示序号 ${record.reportSeq ?? "（无）"}，收到 ${JSON.stringify(seq ?? null)}`);
@@ -112,12 +118,14 @@ export function validateRuling(payload: RulingPayload, ctx: RulingContext): Ruli
 	else if ((payload.reason as string).length > REASON_MAX) errors.push(`reason 超过 ${REASON_MAX} 字`);
 	const isDone = record?.gate?.kind === "done";
 	// 任务 3.3：stage_done(apply) 的 approve（verify 通过）同样必填提交计划（spec「change route 的提交计划」：
-	// 与 done 完成检查 approve 同标准，由 validateRuling 单源校验）
+	// 与 done 完成检查 approve 同标准，由 validateRuling 单源校验）。awaiting_merge（归档语境）的 approve
+	// 不在此列——此时 record.gate 仍是上一次 stage_done(apply) 请示的残留，但归档提交由命令自身完成、
+	// 不收提交计划（design D9）；done / verify 的 commit 必填面只在 awaiting_gate（待裁决请示）触发，不动。
 	const isApplyVerify = record?.gate?.kind === "stage_done" && record?.gate?.stage === "apply";
 	if (decision === "ask_user" && !nonEmpty(payload.question)) {
 		errors.push("question 缺失：decision = ask_user 时必须写要问用户的问题（含背景与候选方向）");
 	}
-	if (decision === "approve" && (isDone || isApplyVerify)) {
+	if (decision === "approve" && !isArchiveRuling && (isDone || isApplyVerify)) {
 		validateCommitPlan(payload.commit, errors);
 	} else if (decision === "approve") {
 		if (!nonEmpty(payload.next)) errors.push("next 缺失：approve 时必须写给 owner 的下一步说明（进入哪个阶段、注意什么）");
@@ -133,7 +141,9 @@ export function validateRuling(payload: RulingPayload, ctx: RulingContext): Ruli
 			reason: payload.reason as string,
 			...(nonEmpty(payload.next) ? { next: payload.next as string } : {}),
 			...(d === "ask_user" && nonEmpty(payload.question) ? { question: payload.question as string } : {}),
-			...(d === "approve" && (isDone || isApplyVerify) ? { commit: normalizeCommitPlan(payload.commit as { files: string[]; message: string }) } : {}),
+			...(d === "approve" && !isArchiveRuling && (isDone || isApplyVerify)
+				? { commit: normalizeCommitPlan(payload.commit as { files: string[]; message: string }) }
+				: {}),
 		},
 	};
 }

@@ -85,6 +85,11 @@ export type PrRecord = {
 	mergedAt?: string;
 	/** 合并提交 SHA（gh pr view --json mergeCommit 原样；merged 时写，D13 台账登记用）。 */
 	mergeCommit?: string;
+	/**
+	 * 留痕（批 F §5.3，design D9）：archiveDirect 直推成功视同归档 PR merged 时写（url 可空）；
+	 * 归档 PR 记录不写（与其他 PrRecord 同构）。
+	 */
+	note?: string;
 };
 
 /** 分派台账记录（design D8：dispatches: Record<backlogFile, …>，键 = backlog 文件名）。 */

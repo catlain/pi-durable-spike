@@ -57,14 +57,16 @@ export type PushAndCreatePrsOptions = DefaultBranchOptions & {
 	readonly runGh?: GhRunner;
 	readonly gitTimeoutMs?: number;
 	readonly ghTimeoutMs?: number;
+	/** PR 阶段（缺省 work；合并后归档链路传 archive——design D9，批 F §5.2）。 */
+	readonly phase?: "work" | "archive";
 };
 
-/** 单仓 PR 结果（可直接写 DispatchRecord.prs[]；phase 恒 work——归档 PR 是后续链路另行构造）。 */
+/** 单仓 PR 结果（可直接写 DispatchRecord.prs[]；phase = options.phase，缺省 work，归档链路传 archive）。 */
 export type PrOutcome = {
 	readonly repo: string;
 	readonly repoRoot: string;
 	readonly branch: string;
-	readonly phase: "work";
+	readonly phase: "work" | "archive";
 	readonly number?: number;
 	readonly url: string;
 	readonly state: "open";

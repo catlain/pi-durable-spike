@@ -150,12 +150,14 @@ export const submitRuling = defineTool<
 			};
 		}
 		// 合格：commit 回调外取时刻（runtime clock），line 内复核前置状态后写 doc（strict JSON 安全：
-		// verdict.value 已规整，无值键不落）
+		// verdict.value 已规整，无值键不落）。awaiting_merge 上的裁决 = 合并后归档裁决（design D9 批 F §5.2：
+		// 触发时分派已离开 awaiting_gate；同一请示序号锚定，复用 record.ruling 载体）
 		const submittedAt = api.now();
 		const committed = await api.commit(async (tx) => {
 			const d = await tx.doc(RouterDoc);
 			const current = d.dispatches[args.file];
-			if (current === undefined || current.status !== "awaiting_gate" || current.reportSeq !== args.seq) {
+			const statusOk = current?.status === "awaiting_gate" || current?.status === "awaiting_merge";
+			if (current === undefined || !statusOk || current.reportSeq !== args.seq) {
 				return undefined;
 			}
 			current.ruling = { ...verdict.value, submittedAt };

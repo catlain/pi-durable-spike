@@ -43,12 +43,15 @@ export async function rejectClosedPrToOwner(
 	);
 }
 
-/** 打回的台账写回（打回重置，审查 M1）：note 留痕旧 prs[] 摘要 → 清空 prs[] → 分派回 dispatched。 */
+/** 打回的台账写回（打回重置，审查 M1）：note 留痕旧 prs[] 摘要 → 清空 prs[] → 清空 ruling → 分派回
+ * dispatched。reason 缺省空 = PR closed 路径（批 E 现有文案）；传值 = 归档裁决未通过路径（design D9
+ * 补段：reject / ask_user 同形态打回，note 一并留痕理由）——两路共用同一写回，不复制第二份逻辑。 */
 export async function writeBackClosedDispatch(
 	runtime: LoopRuntime,
 	round: number,
 	file: string,
 	ctx: Context,
+	reason = "",
 ): Promise<void> {
 	await runtime.commit(
 		async (tx) => {
@@ -58,8 +61,10 @@ export async function writeBackClosedDispatch(
 			const summary = (current.prs ?? [])
 				.map((pr) => `${pr.repo} ${pr.url ?? ""}（${pr.state}）`)
 				.join("、");
-			current.note = `PR 被关闭未合并（打回重置，第 ${round} 轮）：旧 PR 记录 ${summary || "（空）"}；已通知 owner 补正后重新请示`;
+			const why = reason === "" ? "PR 被关闭未合并" : `归档未通过：${reason}`;
+			current.note = `${why}（打回重置，第 ${round} 轮）：旧 PR 记录 ${summary || "（空）"}；已通知 owner 补正后重新请示`;
 			delete current.prs;
+			delete current.ruling;
 			current.status = "dispatched";
 			return undefined;
 		},

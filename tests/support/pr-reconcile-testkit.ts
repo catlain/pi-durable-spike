@@ -11,6 +11,7 @@ import type { PrRecord } from "../../durable-ext/dispatch-record";
 import { RouterDoc, type DispatchRecord } from "../../durable-ext/router-doc";
 import { handlePrCheckRequest } from "../../durable-ext/router-pr-http";
 import {
+	setArchiveGh,
 	setLedgerRegistrar,
 	setPrViewGh,
 	setPrWorktreeRemover,
@@ -159,11 +160,15 @@ export function installDefaultPrReconcileFakes() {
 	const git = fakeReconcileGit();
 	const ledger = fakeLedgerRegistrar();
 	const remover = fakePrWorktreeRemover();
+	// 归档 gh 缺省假面（返回固定 URL 的无害面——归档用例经 archive-gate-testkit 的 fakeArchiveGh 覆盖注入；
+	// 不 import 之：archive-gate-testkit 反向 import 本文件，会循环）
+	const archiveGh: GhRunner = async () => ({ stdout: "https://github.com/catlain/agent-home/pull/99\n", stderr: "" });
 	setPrViewGh(gh);
 	setReconcileGit(git);
 	setLedgerRegistrar(ledger);
 	setPrWorktreeRemover(remover);
-	return { gh, git, ledger, remover };
+	setArchiveGh(archiveGh);
+	return { gh, git, ledger, remover, archiveGh };
 }
 
 /** 恢复生产面（测试文件 afterEach 用；生产代码路径回到真实实现）。 */
@@ -172,6 +177,7 @@ export function restorePrReconcileFakes(): void {
 	setReconcileGit(undefined);
 	setLedgerRegistrar(undefined);
 	setPrWorktreeRemover(undefined);
+	setArchiveGh(undefined);
 }
 
 /** 临时端口 HTTP server，直跑 handlePrCheckRequest（形态同 question-harness 的 startQuestionServer；listen(0)）。 */

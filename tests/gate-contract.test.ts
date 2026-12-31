@@ -118,3 +118,35 @@ describe("validateRuling · 锚定与三态（批 T 6.20，design D17）", () =>
 		expect(errors).toHaveLength(4);
 	});
 });
+
+describe("validateRuling · 合并后归档语境（批 F §5.2，design D9：awaiting_merge 分支）", () => {
+	/** 归档语境记录：awaiting_merge + reportSeq 3 + 旧 stage_done(apply) gate 残留（publishAndMarkAwaitingMerge 后形态）。 */
+	function archiveRecord(overrides: Partial<DispatchRecord> = {}): DispatchRecord {
+		return record({ status: "awaiting_merge", gate: { kind: "stage_done", stage: "apply" }, ...overrides });
+	}
+
+	it("approve 不附 commit 也合格（归档提交由命令自身完成）；value 不含 commit、next 必填保留", () => {
+		const verdict = validateRuling(payload(), { record: archiveRecord(), round: 7 });
+		expect(verdict).toEqual({
+			ok: true,
+			value: { seq: 3, round: 7, decision: "approve", reason: "产物齐备。", next: "进入 apply。" },
+		});
+	});
+
+	it("归档 approve 缺 next 仍被拒（不附 commit ≠ 免 next）", () => {
+		const verdict = validateRuling(payload({ next: undefined }), { record: archiveRecord(), round: 7 });
+		expect(verdict).toMatchObject({ errors: [expect.stringContaining("next 缺失")] });
+	});
+
+	it("归档 reject 合格；awaiting_merge 的 seq 锚定不变", () => {
+		const verdict = validateRuling(payload({ decision: "reject", next: undefined }), { record: archiveRecord(), round: 7 });
+		expect(verdict).toMatchObject({ ok: true, value: { decision: "reject" } });
+		const stale = validateRuling(payload({ seq: 2 }), { record: archiveRecord(), round: 7 });
+		expect(stale).toMatchObject({ errors: [expect.stringContaining("seq 必须等于当前请示序号 3")] });
+	});
+
+	it("回归：awaiting_gate 上 stage_done(apply) 的 approve 仍必填 commit（归档分支不放宽其他校验）", () => {
+		const verdict = validateRuling(payload({ next: undefined, commit: undefined }), { record: record({ gate: { kind: "stage_done", stage: "apply" } }), round: 7 });
+		expect(verdict).toMatchObject({ errors: [expect.stringContaining("commit 缺失")] });
+	});
+});

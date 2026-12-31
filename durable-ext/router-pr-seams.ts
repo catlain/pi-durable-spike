@@ -63,6 +63,23 @@ export function viewPr(args: readonly string[], cwd: string, timeoutMs: number):
 	return viewGh(args, cwd, timeoutMs);
 }
 
+// 归档链路的 gh 执行面（批 F §5.2，design D9）：gh pr create / pr edit（经 pushAndCreatePrs 的 runGh 入参
+// 消费）——与 viewGh 分开注入（对账查询与归档创建是两条链路，测试各自记录）；形态同 setPrViewGh。
+let archiveGh: GhRunner = defaultGh;
+
+/** 测试注入归档 gh pr create / edit 执行面（缺省 defaultGh）。生产代码不得调用。 */
+export function setArchiveGh(next?: GhRunner): void {
+	archiveGh = next ?? defaultGh;
+}
+
+export function archiveGhRun(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+	return archiveGh(args, cwd, timeoutMs);
+}
+
 let reconcileGit: WorktreeGitRunner = defaultGit;
 
 /** 测试注入 fetch / rev-parse 的 git 执行面（缺省 defaultGit）。生产代码不得调用。 */
