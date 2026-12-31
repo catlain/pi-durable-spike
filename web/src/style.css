@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/*
+ * 工作台配色（flow durable-workbench-web-ui D2）：语义 token 在这一处定义，组件只引用 token 名
+ * （bg-canvas / text-ink / border-line / bg-accent …），不写裸色阶。
+ * 色值取 Catppuccin Mocha——低对比深色：文字分主 / 次 / 弱三级，工具行用低饱和色，不用亮琥珀 / 亮绿。
+ * 换调色板只改这个块；日后加主题切换 = 再写一组同 token 的值挂在 [data-theme] 上，组件不用动。
+ * token 名避开 Tailwind 既有工具名：base 与字号工具 text-base 撞名故叫 canvas；inset 与定位工具族撞名故叫 well。
+ */
+@theme {
+	/* 面：页面底 → 侧栏 / 面板 → 下沉面（输入框 / 分组头）→ 凸起面（卡片 / 气泡 / 选中项） */
+	--color-canvas: #1e1e2e;
+	--color-panel: #181825;
+	--color-well: #11111b;
+	--color-raised: #313244;
+	--color-raised-strong: #45475a;
+	/* 线 */
+	--color-line: #313244;
+	--color-line-strong: #45475a;
+	/* 字：主 / 次 / 弱 */
+	--color-ink: #cdd6f4;
+	--color-dim: #a6adc8;
+	--color-faint: #6c7086;
+	/* 强调（主按钮 / 选中标记）与其上的字 */
+	--color-accent: #89b4fa;
+	--color-accent-hover: #b4befe;
+	--color-on-accent: #1e1e2e;
+	/* 状态 */
+	--color-ok: #a6e3a1;
+	--color-warn: #f9e2af;
+	--color-warn-line: #fab387;
+	--color-danger: #f38ba8;
+	--color-danger-strong: #eba0ac;
+	/* 会话日志里的工具行 */
+	--color-tool-call: #fab387;
+	--color-tool-result: #b4befe;
+
+	--font-mono: ui-monospace, "Cascadia Code", "Cascadia Mono", Consolas, "JetBrains Mono", monospace;
+}
+
+html {
+	color-scheme: dark;
+}
+
+/* 细滚动条：默认滚动条在深色界面上是一根亮条 */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--color-raised-strong) transparent;
+}

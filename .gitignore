@@ -1,0 +1,24 @@
+# 依赖与派生物
+node_modules/
+_sdk-link
+# 运行期临时与本地草稿（.pi-tmp 含 db 快照 / 巡检产物 / 探针）
+.pi-tmp/
+.pi/
+# 日志
+*.log
+logs/
+# 构建产物
+web/dist/
+web/node_modules/
+# 数据库快照与本地数据
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+# 早期原型与探针（不再维护，历史留存于 git 前状态）
+probe*.ts
+real-agent.ts
+schema-probe.mjs
+slow-task.mjs
+01-stock-example.ts
+ws-real/
+examples/

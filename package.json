@@ -1,0 +1,39 @@
+{
+  "name": "pi-durable-spike",
+  "version": "1.0.0",
+  "description": "Pi Durable workbench——单 harness 进程 + Vue 网页的持久化工作台（router / owner 会话 + subagent + PR 门禁）",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bundle:engines": "node scripts/bundle-engines.mjs",
+    "prepublishOnly": "npm run typecheck"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@earendil-works/pi-durable": "^1.12.0"
+  },
+  "devDependencies": {
+    "@pi-atelier/shared-utils": "^1.15.1",
+    "@vitest/coverage-v8": "^3.2.7",
+    "typescript": "^6.0.3",
+    "vitest": "^3.0.0"
+  },
+  "files": [
+    "workbench.ts",
+    "durable-ext/",
+    "web/",
+    "scripts/"
+  ]
+}

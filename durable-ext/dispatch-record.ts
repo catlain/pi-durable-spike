@@ -1,0 +1,105 @@
+// 分派台账记录与请示 / 裁决 / 提交计划的类型（change durable-router-owner-worker §3a：从 router-doc.ts
+// 拆出，shepherd 200 行阈值——6.9 / 6.10 增 route / triageReason / commit 字段后 router-doc.ts 超限）。
+// router-doc.ts re-export 本文件的类型，既有 import 路径（gate-input.ts / owner-report.ts 等）不变。
+import type { ConversationId, TaskId } from "@earendil-works/pi-durable";
+// 一次裁决的提交结果类型在 gate-contract.ts（批 T 任务 6.20，design D17 标准单源）；纯类型导入，运行时无环
+//（gate-contract.ts 只反向 import 本文件的 DispatchRecord 类型）。
+import type { Ruling } from "./gate-contract.ts";
+
+/**
+ * 请示类型（owner 侧 report_to_router 写侧；design D6 / D8 / D13；批 R1 任务 6.10 增 done——D15 ④：
+ * done 不再是分派状态，而是 kind: "done" 的请示，router 检查产物 approve 后程序才提交 + 收口）。
+ */
+export type GateRequestKind = "stage_done" | "blocked" | "needs_user" | "done";
+
+/** 一次待裁决的请示（分派置 awaiting_gate 期间有效；裁决后保留作审计轨迹，下次请示覆写）。 */
+export type GateRequestRecord = {
+	kind: GateRequestKind;
+	/** 阶段名（stage_done 必填且只接受 propose / apply——explore 不设门不请示（Round 3 F7/F8，工具写侧拒绝）；
+	 *  blocked / needs_user 的 stage 可为 explore / propose / apply。review / verify / archive 归 router 侧。）。 */
+	stage?: string;
+	/** owner 的一句话摘要。 */
+	summary?: string;
+	/** 阶段产物路径清单（router 裁决前核对产物的入口，design D6「以产物为据」）。 */
+	artifacts?: string[];
+	/** owner 附带的问题（blocked / needs_user 时）。 */
+	question?: string;
+};
+
+/**
+ * 提交计划与执行留痕（批 R1 任务 6.10，design D15 ⑤）：done 检查的 approve 附 `commit: { files, message }`
+ * （router 会话裁决时给出，只列本条目产物、排除他方在途改动），程序（gate 相位）按文件所在仓执行
+ * `git add <pathspec>` + `git commit -F <msg>`（经提交守卫、不 push）；失败 / 守卫拦截时计划与输出留痕于此。
+ */
+export type CommitPlanRecord = {
+	/** 提交计划里的文件绝对路径（pathspec，合法性由程序校验：绝对路径、无 .. 穿越、在允许根之下）。 */
+	files: string[];
+	/** 提交说明（git commit -F 的 message）。 */
+	message: string;
+	/** 执行结果留痕（成功仓清单 / 失败原因 / 守卫与 git 输出摘要）。 */
+	result?: string;
+	/** 执行所在轮次。 */
+	round?: number;
+};
+
+/** 分派台账记录（design D8：dispatches: Record<backlogFile, …>，键 = backlog 文件名）。 */
+export type DispatchRecord = {
+	ownerConversationId: ConversationId;
+	anchorTaskId: TaskId;
+	/** 派单时轮次（requestId `router:dispatch:<backlogFile>:<round>` 的代数，§3.3）。 */
+	round: number;
+	/**
+	 * 分派状态取值域（批 R1 任务 6.10 修订，design D15 ④：`done` 退役——owner 的完成回报是请示，
+	 * 落 awaiting_gate，router 检查 approve + 程序提交后才 closed）：
+	 * - `dispatched`：已派单、owner 进行中（router 派单时写入；裁决 / 答复转交后回到此态）。
+	 * - `awaiting_gate`：owner 已请示（stage_done / blocked / needs_user / done），等 router 裁决（design D6 / D13 / D15）。
+	 * - `needs_user`：router 裁决 ask_user，待用户答复（答复经 router-relay 转交 owner 后回 dispatched）。
+	 * - `closed`：分派已收口（释放名额；记录保留供复核，不计入活跃分派集）。
+	 */
+	status: "dispatched" | "awaiting_gate" | "needs_user" | "closed";
+	/** 分诊 route（批 R1 任务 6.9，design D15 ①：分诊归 router——派单时由 to_dispatch 带入）。 */
+	route?: "quick_fix" | "change";
+	/** 分诊理由（与 route 同源于 to_dispatch.triage_reason；owner 认为判错经 needs_user 请改判）。 */
+	triageReason?: string;
+	/** 待答映射：router 问用户落盘的问题 id（答复经 router-relay 转交 owner 的依据）。 */
+	questionId?: string;
+	/**
+	 * 请示序号（owner 写侧按 reportSeq + 1 递增，跨派单调延——条目收口后重派不归零）：GateRequest 信号 key
+	 * `<backlogFile>#<seq>` 与裁决投递 requestId `router:ruling:<backlogFile>:<seq>` 的唯一性来源（多次请示 /
+	 * 多次派单不碰撞，design D13）。
+	 */
+	reportSeq?: number;
+	/**
+	 * 最近一次已交给 router 会话裁决的请示序号（成败都记）：sleeping signals 不再列该请示的键——裁决回答
+	 * 缺块 / 非法时不因残留的信号 memo 立即重唤（重试留给下一周期轮转或该条目的新请示，design D13 ③）。
+	 */
+	gateAttemptedSeq?: number;
+	/** 最近一次请示（awaiting_gate 期间待裁决；裁决后保留作审计轨迹）。 */
+	gate?: GateRequestRecord;
+	/**
+	 * router 经 submit_ruling 提交、工具内校验合格的待处置裁决（批 T 任务 6.20，design D17：程序不解析
+	 * 会话回答文本，gate / done / stage 相位只读本字段）。seq / round 锚定请示（跨请示 / 跨轮即拒绝消费），
+	 * 三分支处置完成后在同一 commit 清空（防陈旧裁决被重放）；裁决理由处置时写进 note 留痕。
+	 */
+	ruling?: Ruling;
+	/** 最近一次提交计划与执行留痕（done 检查 approve 后写入；失败时含失败输出，design D15 ⑤）。 */
+	commit?: CommitPlanRecord;
+	/** 最近一次回报摘要 / 裁决理由。 */
+	note?: string;
+	/**
+	 * 收口时核销对应挂账条目的结果留痕（批 O：「项目层：已核销——…」/「核销失败——…」；5.1 run4 实证条目
+	 * 无人负责关闭）。不覆盖 note（owner 的回报摘要仍可复核）。
+	 */
+	closeNote?: string;
+	/**
+	 * 派单即翻 in_progress 的结果留痕（批 T 任务 6.17，design D16 ⑤：「项目层：已翻 in_progress」/
+	 * 「翻 in_progress 失败——…」）。翻转失败不抛、不阻断派单，只在此留痕；strict JSON 下只在有值时写。
+	 */
+	flipNote?: string;
+	/**
+	 * 最近一次从请示产物里提取到的 change 名（run5 缺口修复，挂账 20261231-121143-51）：之后请示的产物清单未含
+	 * change 目录路径时回退用它（stage-command-input.ts changeNameOf）——run5 实证用户答复转交后 owner 重新请示的
+	 * artifacts 为空，提取不到又无通知，分派永久卡 awaiting_gate。首次提取成功即写入（rememberChangeName）。
+	 */
+	changeName?: string;
+};
