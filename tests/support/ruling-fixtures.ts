@@ -5,8 +5,12 @@
 // 断言面对齐 gate-contract.ts validateRuling 与 GATE_CONTRACT 口径（design D6 / D15 / D17）。
 import type { Harness } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { fileURLToPath } from "node:url";
 import type { Ruling } from "../../durable-ext/gate-contract";
 import { RouterDoc } from "../../durable-ext/router-doc";
+
+/** 存在的绝对路径（validateRuling 校验 commit.files 存在性；指向本夹具文件自身，零外部依赖）。 */
+const EXISTING_PATH = fileURLToPath(new URL("./ruling-fixtures.ts", import.meta.url));
 
 /** submit_ruling 的工具入参形态（file 缺省 c.md = 测试标准条目；seq 按请示序号给，工具按它锚定分派）。 */
 export type RulingToolArgs = {
@@ -56,13 +60,17 @@ export const rulingAskUserNoQuestion = (seq = 1): RulingToolArgs => ({
 /** router 未提交合格裁决的应答（纯文本收尾、不调 submit_ruling：run 结算后 doc 无本轮 ruling）。 */
 export const RULING_MALFORMED = "裁决完成，可以继续。";
 
-/** verify 命令的裁决应答（stage_done(apply) 非 done 请示：approve 的 next 必填）。 */
+/**
+ * verify 命令的裁决应答（stage_done(apply)；任务 3.3：verify 通过的 approve 必附提交计划（与 done 同标准，
+ * next 不再强制——保留字段兼容投递文本断言））。
+ */
 export const VERIFY_APPROVE = (seq = 1): RulingToolArgs => ({
 	file: "c.md",
 	seq,
 	decision: "approve",
 	reason: "验证全绿，产物完整。",
 	next: "进入归档：由 router 运行 /opsx-archive。",
+	commit: { files: [EXISTING_PATH], message: "opsx(apply): change y 产物落地" },
 });
 export const VERIFY_REJECT = (seq = 1): RulingToolArgs => ({
 	file: "c.md",
@@ -71,13 +79,14 @@ export const VERIFY_REJECT = (seq = 1): RulingToolArgs => ({
 	reason: "测试未跑通，先补验证。",
 });
 
-/** archive 命令的裁决应答（approve 的 next 必填；approve 即收口）。 */
+/** archive 命令的裁决应答（同走 stage_done(apply) 校验——任务 3.3：approve 必附提交计划；approve 即收口）。 */
 export const ARCHIVE_APPROVE = (seq = 1): RulingToolArgs => ({
 	file: "c.md",
 	seq,
 	decision: "approve",
 	reason: "归档与核销完成。",
 	next: "事项完成，等待收口。",
+	commit: { files: [EXISTING_PATH], message: "opsx(archive): change y 归档产物" },
 });
 export const ARCHIVE_REJECT = (seq = 1): RulingToolArgs => ({
 	file: "c.md",

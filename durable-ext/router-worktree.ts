@@ -23,12 +23,8 @@ import type { WorktreeRecord } from "./dispatch-record.ts";
 import { CLUSTER_ROOT, MAIN_REPO_ROOT, OUTER_REPO_SLUG, WORKBENCH_MANIFEST_PATH, WORKTREE_ROOT } from "./paths.ts";
 import {
 	defaultGit,
-	defaultSymlinkNodeModules,
-	defaultUnlinkNodeModules,
 	describeError,
 	gitOk,
-	linkNodeModules,
-	lstatSyncSafe,
 	defaultReadManifest,
 	originDefaultBranch,
 	readIslands,
@@ -36,6 +32,12 @@ import {
 	worktreeListed,
 	WORKTREE_TIMEOUT_MS,
 } from "./worktree-git.ts";
+import {
+	defaultSymlinkNodeModules,
+	defaultUnlinkNodeModules,
+	linkNodeModules,
+	lstatSyncSafe,
+} from "./worktree-junction.ts";
 import type {
 	CreateWorktreesOptions,
 	CreateWorktreesResult,

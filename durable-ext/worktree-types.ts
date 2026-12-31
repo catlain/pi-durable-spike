@@ -17,11 +17,12 @@ export type DefaultBranchOptions = {
 	readonly readManifest?: (path: string) => ManifestJson;
 };
 
-/** git 执行面（可注入：测试注入假实现或对临时仓的真执行；缺省 execFile git）。 */
+/** git 执行面（可注入：测试注入假实现或对临时仓的真执行；缺省 execFile git；env 可选——SKIP_TESTS 注入透传钩子）。 */
 export type WorktreeGitRunner = (
 	args: readonly string[],
 	cwd: string,
 	timeoutMs: number,
+	env?: NodeJS.ProcessEnv,
 ) => Promise<{ stdout: string; stderr: string }>;
 
 /** node_modules junction 建立面（缺省 fs.symlinkSync(target, path, "junction")）。 */

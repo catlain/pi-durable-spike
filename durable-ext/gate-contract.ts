@@ -15,7 +15,7 @@ import type { DispatchRecord } from "./dispatch-record.ts";
  */
 export const GATE_CONTRACT = `## 裁决提交方式（必须遵守）
 判断完成后，调用 submit_ruling 工具提交裁决：file = 本请示条目的 backlog 文件名、seq = 本请示序号（见上方请示事实），decision / reason 必填，next / question / commit 按下方口径选填。程序逐条校验：被拒不等于失败——按返回的问题逐条修正后重新调用，直到返回 ok；未成功提交 = 本次请示留待下次唤醒重试。非 ask_user 时不要填 question（填了会被忽略并在回执说明）。
-口径：approve = 放行（进入下一阶段；或对阻塞 / 裁决请示给出可执行的处置意见，写在 next，approve 必填 next）；reject = 打回，reason 必须写清缺什么、要补什么（next 可选）；ask_user = 按四大原则判不了或与既往决策冲突，question 必填（要问用户的问题，含背景与候选方向）。commit 仅完成检查（请示类型 done）的 approve 填写且必填：files 只列本条目产物（绝对路径、排除他方在途改动），message 是提交说明——提交由程序执行，你不运行 git；其余裁决（含阶段放行）不要填 commit。只对本次请示作裁决。`;
+口径：approve = 放行（进入下一阶段；或对阻塞 / 裁决请示给出可执行的处置意见，写在 next，approve 必填 next）；reject = 打回，reason 必须写清缺什么、要补什么（next 可选）；ask_user = 按四大原则判不了或与既往决策冲突，question 必填（要问用户的问题，含背景与候选方向）。commit 仅两种形态的 approve 填写且必填：完成检查（请示类型 done）与 stage_done(apply) 的 verify 通过——files 只列本条目产物（绝对路径、排除他方在途改动），message 是提交说明——提交由程序执行，你不运行 git；其余裁决（含其余阶段放行）不要填 commit。只对本次请示作裁决。`;
 
 /** 阶段裁决三态（design D6）。 */
 export type GateDecision = "approve" | "reject" | "ask_user";
@@ -81,7 +81,8 @@ const nonEmpty = (value: unknown): value is string => typeof value === "string" 
  * - file 的分派记录存在（ctx.record）、状态 awaiting_gate、record.reportSeq === seq；
  * - decision 三选一；reason 非空且 ≤ 500 字；
  * - ask_user → question 非空；非 ask_user 时 question 忽略（空串视同未填，回执由工具说明）；
- * - approve 且请示类型 done → commit 必填：files 非空数组、每项是绝对路径且文件存在、message 非空；
+ * - approve 且请示类型 done 或 stage_done(apply)（verify 通过，任务 3.3）→ commit 必填：files 非空数组、
+ *   每项是绝对路径且文件存在、message 非空；
  * - approve 且其他请示类型 → next 非空；reject → next 可选。
  */
 export function validateRuling(payload: RulingPayload, ctx: RulingContext): RulingVerdict {
@@ -110,10 +111,13 @@ export function validateRuling(payload: RulingPayload, ctx: RulingContext): Ruli
 	if (!nonEmpty(payload.reason)) errors.push("reason 缺失：必须写一句话裁决理由");
 	else if ((payload.reason as string).length > REASON_MAX) errors.push(`reason 超过 ${REASON_MAX} 字`);
 	const isDone = record?.gate?.kind === "done";
+	// 任务 3.3：stage_done(apply) 的 approve（verify 通过）同样必填提交计划（spec「change route 的提交计划」：
+	// 与 done 完成检查 approve 同标准，由 validateRuling 单源校验）
+	const isApplyVerify = record?.gate?.kind === "stage_done" && record?.gate?.stage === "apply";
 	if (decision === "ask_user" && !nonEmpty(payload.question)) {
 		errors.push("question 缺失：decision = ask_user 时必须写要问用户的问题（含背景与候选方向）");
 	}
-	if (decision === "approve" && isDone) {
+	if (decision === "approve" && (isDone || isApplyVerify)) {
 		validateCommitPlan(payload.commit, errors);
 	} else if (decision === "approve") {
 		if (!nonEmpty(payload.next)) errors.push("next 缺失：approve 时必须写给 owner 的下一步说明（进入哪个阶段、注意什么）");
@@ -129,16 +133,16 @@ export function validateRuling(payload: RulingPayload, ctx: RulingContext): Ruli
 			reason: payload.reason as string,
 			...(nonEmpty(payload.next) ? { next: payload.next as string } : {}),
 			...(d === "ask_user" && nonEmpty(payload.question) ? { question: payload.question as string } : {}),
-			...(d === "approve" && isDone ? { commit: normalizeCommitPlan(payload.commit as { files: string[]; message: string }) } : {}),
+			...(d === "approve" && (isDone || isApplyVerify) ? { commit: normalizeCommitPlan(payload.commit as { files: string[]; message: string }) } : {}),
 		},
 	};
 }
 
-/** commit 字段校验（done 检查的 approve 必填）：形态 / files 逐项 / message，违反项追加进 errors。 */
+/** commit 字段校验（done 检查 / stage_done(apply) verify 通过的 approve 必填）：形态 / files 逐项 / message，违反项追加进 errors。 */
 function validateCommitPlan(raw: unknown, errors: string[]): void {
 	const commit = raw as { files?: unknown; message?: unknown } | undefined;
 	if (commit === undefined || commit === null || typeof commit !== "object") {
-		errors.push("commit 缺失：完成检查（done）的 approve 必须附提交计划 { files, message }");
+		errors.push("commit 缺失：完成检查（done）或 verify 通过（stage_done apply）的 approve 必须附提交计划 { files, message }");
 		return;
 	}
 	const files = commit.files;

@@ -3,24 +3,35 @@
 // 改动），程序（gate 相位）按计划执行：对每个文件定位所在仓（`git -C <目录> rev-parse --show-toplevel`）
 // → 按仓分组 → 每仓一次 `git add -- <pathspec…>` + `git commit -F <msg 文件> -- <pathspec…>`。
 // 口径（任务书环境注记 + spec「完成检查通过后提交计划由程序执行」）：
-// - 提交计划里的路径先做合法性校验：非绝对路径 / 含 .. 段穿越 / 经 resolve 后不在允许根（缺省
-//   ~/.pi/agent：覆盖外层仓与各岛仓）之下 → 拒绝执行，按提交失败处置；
+// - 提交计划里的路径先做合法性校验：非绝对路径 / 含 .. 段穿越 / 不在允许根之下 → 拒绝执行，按提交失败处置；
 // - commit message 写临时文件（UTF-8）经 -F 传入（shell 无关、多行安全）；执行后删除临时文件；
-// - pathspec 用相对仓根的路径（git -C 仓根的口径）；
+// - pathspec 用相对仓根的路径（git -C 仓根的口径，posix 斜杠归一）；
 // - 多仓逐仓执行，任一仓失败即中止并按提交失败返回（已成功的仓如实留在留痕文本里，不回滚——
 //   回滚不在设计内）；
 // - 经提交守卫钩子（外层仓 .git/hooks/pre-commit 链）；被拦截 / 失败时 stdout+stderr 全文进留痕文本，
 //   由调用方（router-done-gate.ts）投回 router 会话重新出计划；
-// - 不 push（远端不可逆，push 留给人，design D15 ⑤）；
 // - 每个 git 命令带明确超时（COMMIT_TIMEOUT_MS，含 vitest 段的守卫钩子可能很慢），超时归入提交失败。
+// change durable-router-pr-gate 任务 3.1（design D5）三处换装：
+// ① 允许根扩为「主仓 ~/.pi/agent + worktree 总根 ~/.pi/agent.worktrees」（defaultAllowRoots）——提交计划
+//    的文件在 worktree 检出里；
+// ② toplevel 落在 worktree 总根之下 → 断言当前分支带 workbench/ 前缀（否则按提交失败处置，fail-loud）；
+// ③ 幂等重试（审查 M2）：工作区干净且 files 全在分支 HEAD → 跳过 add / commit 直接进 push 与提 PR；
+// ④ junction 失败（WorktreeRecord.nodeModulesLinked === false）的仓 commit 注入 SKIP_TESTS=1 并留痕注明；
+// ⑤ 逐仓结果随 CommitExecution.repos 返回（组合入口 router-pr.ts 据此 push + createPr；幂等跳过的仓
+//    同样返回——push 幂等，PR 已提时由 existingPrs / already-exists 识别复用）。
+// 仓级细节（断言 / 幂等判据 / SKIP_TESTS 注入）在 router-commit-repo.ts（shepherd 行数阈值拆出）。
 // 纯进程边界（无 durable API 依赖），临时 git 仓内可独立测试。
-import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
+import type { WorktreeRecord } from "./dispatch-record.ts";
+import { MAIN_REPO_ROOT, WORKTREE_ROOT } from "./paths.ts";
+import { commitRepoGroup } from "./router-commit-repo.ts";
+import type { RepoCommitOutcome } from "./router-commit-repo.ts";
+import { defaultGit, describeError, samePath } from "./worktree-git.ts";
+import type { WorktreeGitRunner } from "./worktree-types.ts";
 
-const execFileAsync = promisify(execFile);
+export type { RepoCommitOutcome };
 
 /** 单个 git 命令的超时（ms；守卫钩子的 vitest 段可能很慢，给足量级；超时归入提交失败）。 */
 export const COMMIT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -35,32 +46,55 @@ export type CommitPlanInput = {
 export type CommitExecution = {
 	readonly ok: boolean;
 	readonly text: string;
+	/** 逐仓结果（ok=true 时必有；组合入口 router-pr.ts 据此 push + createPr）。 */
+	readonly repos?: readonly RepoCommitOutcome[];
 };
 
-/** 允许根（缺省 ~/.pi/agent：外层仓 + 各岛仓都在其下）。 */
-export function defaultAllowRoot(): string {
-	return resolve(homedir(), ".pi", "agent");
+/** 允许根缺省（任务 3.1，design D5）：主仓 ~/.pi/agent + worktree 总根 ~/.pi/agent.worktrees。 */
+export function defaultAllowRoots(): readonly string[] {
+	return [resolve(MAIN_REPO_ROOT), resolve(WORKTREE_ROOT)];
 }
 
-/** 路径合法性校验：返回拒绝原因，合法返回 undefined（任务 6.10 ⑤：非法计划按提交失败处置）。 */
-export function invalidPathReason(path: string, allowRoot: string): string | undefined {
+/** 允许根单根（主仓 ~/.pi/agent；既有导出保留——旧口径「缺省允许根」的入口）。 */
+export function defaultAllowRoot(): string {
+	return resolve(MAIN_REPO_ROOT);
+}
+
+/**
+ * 路径合法性校验：非绝对路径 / 含 .. 段穿越 / 不在任一允许根之下 → 拒绝原因；合法返回 undefined。
+ * allowRoot 接受单根（旧口径）或多根（任务 3.1 双根）；路径等于根自身不算「之下」。
+ */
+export function invalidPathReason(path: string, allowRoot: string | readonly string[]): string | undefined {
 	if (!isAbsolute(path)) return `非绝对路径：${path}`;
 	if (path.split(/[\\/]/).includes("..")) return `含 .. 路径段（穿越拒绝）：${path}`;
 	const resolved = resolve(path);
-	const rel = relative(allowRoot, resolved);
-	if (rel === "" || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) {
-		return `不在允许根 ${allowRoot} 之下：${path}`;
-	}
+	const roots = (Array.isArray(allowRoot) ? [...allowRoot] : [allowRoot]).map((root) => resolve(root));
+	const inside = roots.some((root) => {
+		const rel = relative(root, resolved);
+		return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+	});
+	if (!inside) return `不在允许根 ${roots.join(" / ")} 之下：${path}`;
 	return undefined;
 }
 
-/** 执行提交计划（按文件所在仓分组逐仓提交；不 push；详见文件头）。 */
+/** 执行提交计划（按文件所在仓分组逐仓提交；断言 / 幂等 / SKIP_TESTS 注入见 router-commit-repo.ts 文件头）。 */
 export async function executeCommitPlan(
 	plan: CommitPlanInput,
-	options: { readonly allowRoot?: string; readonly timeoutMs?: number } = {},
+	options: {
+		readonly allowRoot?: string | readonly string[];
+		readonly timeoutMs?: number;
+		/** worktree 总根（workbench/ 前缀断言作用域；缺省 WORKTREE_ROOT，测试注入临时目录）。 */
+		readonly worktreeRoot?: string;
+		/** 检出记录（SKIP_TESTS 注入判定：nodeModulesLinked === false 的仓注入；按 toplevel 匹配）。 */
+		readonly worktrees?: readonly WorktreeRecord[];
+		/** git 执行面（缺省 defaultGit；测试注入 spy 断言幂等跳过时 add / commit 未被调用）。 */
+		readonly runGit?: WorktreeGitRunner;
+	} = {},
 ): Promise<CommitExecution> {
-	const allowRoot = options.allowRoot ?? defaultAllowRoot();
+	const allowRoot = options.allowRoot ?? defaultAllowRoots();
 	const timeoutMs = options.timeoutMs ?? COMMIT_TIMEOUT_MS;
+	const worktreeRoot = resolve(options.worktreeRoot ?? WORKTREE_ROOT);
+	const runGit = options.runGit ?? defaultGit;
 	// ① 合法性校验（任一文件非法 → 整份计划拒绝）
 	const violations = plan.files.map((file) => invalidPathReason(file, allowRoot)).filter((reason) => reason !== undefined);
 	if (violations.length > 0) {
@@ -69,32 +103,45 @@ export async function executeCommitPlan(
 	if (plan.files.length === 0) {
 		return { ok: false, text: "提交计划 files 为空，已拒绝执行。" };
 	}
-	// ② 仓定位与分组（仓根 = rev-parse --show-toplevel；定位失败按提交失败处置）
+	// ② 仓定位与分组（仓根 = rev-parse --show-toplevel；pathspec 归一 posix 斜杠）
 	const groups = new Map<string, string[]>();
 	for (const file of plan.files) {
 		const resolved = resolve(file);
 		let root: string;
 		try {
-			const { stdout } = await git(["rev-parse", "--show-toplevel"], dirname(resolved), timeoutMs);
+			const { stdout } = await runGit(["rev-parse", "--show-toplevel"], dirname(resolved), timeoutMs);
 			root = resolve(stdout.trim());
 		} catch (error) {
 			return { ok: false, text: `定位文件所在仓失败：${file}\n${describeError(error)}` };
 		}
-		const rel = relative(root, resolved);
+		const rel = relative(root, resolved).split(sep).join("/");
 		const existing = groups.get(root);
 		if (existing !== undefined) existing.push(rel);
 		else groups.set(root, [rel]);
 	}
-	// ③ 逐仓执行 add + commit（message 经临时文件 -F 传入；任一仓失败即中止、已成功仓如实留痕）
+	// ③ 逐仓执行（message 经临时文件 -F 传入；任一仓失败即中止、已成功仓如实留痕不回滚）
 	const msgFile = join(mkdtempSync(join(tmpdir(), "durable-commit-")), "commit-msg.txt");
 	writeFileSync(msgFile, plan.message, "utf-8");
 	const committed: string[] = [];
+	const repos: RepoCommitOutcome[] = [];
 	try {
 		for (const [root, pathspecs] of groups) {
 			try {
-				await git(["add", "--", ...pathspecs], root, timeoutMs);
-				const { stdout } = await git(["commit", "-F", msgFile, "--", ...pathspecs], root, timeoutMs);
-				committed.push(`${root}: ${firstLine(stdout)}`);
+				const outcome = await commitRepoGroup({
+					repoRoot: root,
+					pathspecs,
+					msgFile,
+					timeoutMs,
+					worktreeRoot,
+					record: options.worktrees?.find((entry) => samePath(entry.path, root)),
+					runGit,
+				});
+				repos.push(outcome);
+				committed.push(
+					outcome.action === "already-committed"
+						? `${root}: 已提交过（工作区干净且产物全在分支 HEAD，幂等跳过 add / commit）`
+						: `${root}: ${outcome.summary ?? ""}${outcome.note !== undefined ? `（${outcome.note}）` : ""}`,
+				);
 			} catch (error) {
 				const done = committed.length > 0 ? `已成功提交的仓（不回滚）：\n${committed.join("\n")}\n` : "";
 				return {
@@ -106,30 +153,5 @@ export async function executeCommitPlan(
 	} finally {
 		rmSync(dirname(msgFile), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	}
-	return { ok: true, text: committed.join("\n") };
-}
-
-/** 单个 git 命令（cwd = 仓根或文件目录；超时后 kill，归入提交失败）。 */
-async function git(args: readonly string[], cwd: string, timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
-	return execFileAsync("git", args as string[], { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
-}
-
-/** 失败留痕：stdout + stderr 全文（守卫的 guard: 行在 stdout 最前面，全文投回不截断）。 */
-function describeError(error: unknown): string {
-	if (typeof error === "object" && error !== null) {
-		const item = error as { stdout?: unknown; stderr?: unknown; message?: unknown; killed?: unknown };
-		const parts = [
-			item.stdout && typeof item.stdout === "string" ? item.stdout : "",
-			item.stderr && typeof item.stderr === "string" ? item.stderr : "",
-			typeof item.message === "string" ? item.message : "",
-			item.killed === true ? "（命令超时被终止，按提交失败处置）" : "",
-		];
-		const text = parts.filter((part) => part !== "").join("\n");
-		if (text !== "") return text;
-	}
-	return error instanceof Error ? error.message : String(error);
-}
-
-function firstLine(text: string): string {
-	return text.split("\n")[0] ?? "";
+	return { ok: true, text: committed.join("\n"), repos };
 }

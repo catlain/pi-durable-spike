@@ -3,17 +3,11 @@
 // 安全隔离（任务书硬约束）：git 执行面、junction 建立与断链、路径解析一律经可注入接口
 // （缺省 = 真实执行），测试注入临时 bare 仓与临时检出，不碰真实仓。
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { MAIN_REPO_ROOT, WORKBENCH_MANIFEST_PATH } from "./paths.ts";
-import type {
-	DefaultBranchOptions,
-	ManifestJson,
-	SymlinkNodeModules,
-	UnlinkNodeModules,
-	WorktreeGitRunner,
-} from "./worktree-types.ts";
+import type { DefaultBranchOptions, ManifestJson, WorktreeGitRunner } from "./worktree-types.ts";
 
 // 注入面与结果类型单源在 worktree-types.ts（纯类型零运行时）；此处 re-export 保持既有 import 路径不变。
 export type {
@@ -52,18 +46,19 @@ export function readIslands(read: (path: string) => ManifestJson, manifestPath: 
 	return islands as string[];
 }
 
-export async function defaultGit(args: readonly string[], cwd: string, timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
-	return execFileAsync("git", args as string[], { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
-}
-
-export function defaultSymlinkNodeModules(target: string, path: string): void {
-	symlinkSync(target, path, "junction");
-}
-
-/** 缺省断链面：rmSync 带 recursive（Node rimraf 对 junction 走 reparse point 分支只摘联接不穿透目标；
- * 无 recursive 会因 junction 归目录类抛 ERR_FS_EISDIR——2026-12-31 探针实挫）。 */
-export function defaultUnlinkNodeModules(path: string): void {
-	rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+export async function defaultGit(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+	env?: NodeJS.ProcessEnv,
+): Promise<{ stdout: string; stderr: string }> {
+	return execFileAsync("git", args as string[], {
+		cwd,
+		timeout: timeoutMs,
+		windowsHide: true,
+		maxBuffer: 8 * 1024 * 1024,
+		...(env ? { env } : {}),
+	});
 }
 
 /** git 命令 exit 0 即 true（--quiet 类探针用；非 0 不抛）。 */
@@ -119,54 +114,6 @@ export async function worktreeListed(runGit: WorktreeGitRunner, repoRoot: string
 		.some((listed) => samePath(listed, wtPath));
 }
 
-/** lstat 存在返回 stat（含 symlink 元数据）、不存在返回 undefined；lstat 本身出错向上抛（真异常）。 */
-export function lstatSyncSafe(path: string): ReturnType<typeof lstatSync> | undefined {
-	try {
-		return lstatSync(path);
-	} catch (error) {
-		if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT") return undefined;
-		throw error;
-	}
-}
-
-/**
- * 岛仓检出的 node_modules junction（审查 M7；成败落盘 record，约束 4）：已存在（联接或目录）不动；
- * 主检出无依赖 / 联接失败 → linked=false + 原因留痕（提交时据此注入 SKIP_TESTS=1，批 C 消费）。
- * record 只消费 nodeModulesLinked / junctionNote 两个可选字段（strict JSON 下无值键不写）。
- */
-export function linkNodeModules(
-	mainClusterRoot: string,
-	island: string,
-	wtPath: string,
-	record: { nodeModulesLinked?: boolean; junctionNote?: string },
-	symlinkNodeModules: SymlinkNodeModules,
-): void {
-	const source = join(mainClusterRoot, island, "node_modules");
-	const target = join(wtPath, "node_modules");
-	const existing = lstatSyncSafe(target);
-	if (existing !== undefined) {
-		// 已有联接 → 幂等复用；真目录（非联接）→ 不动、留痕（守卫 ④ 有本地依赖可用，但来源不受控）
-		if (existing.isSymbolicLink()) record.nodeModulesLinked = true;
-		else {
-			record.nodeModulesLinked = false;
-			record.junctionNote = "检出处已存在非联接的 node_modules 目录，未建联接";
-		}
-		return;
-	}
-	if (!existsSync(source)) {
-		record.nodeModulesLinked = false;
-		record.junctionNote = `主检出无 node_modules（${source}）`;
-		return;
-	}
-	try {
-		symlinkNodeModules(source, target);
-		record.nodeModulesLinked = true;
-	} catch (error) {
-		record.nodeModulesLinked = false;
-		record.junctionNote = `联接失败：${describeError(error)}`;
-	}
-}
-
 /** 路径同一性：resolve 归一分隔符；Windows 追加大小写归一（git 记录与传入路径大小写不保证一致）。 */
 export function samePath(a: string, b: string): boolean {
 	const norm = (p: string) => resolve(p).split(sep).join("/").replace(/\/+$/, "");
@@ -175,7 +122,7 @@ export function samePath(a: string, b: string): boolean {
 	return na === nb || (process.platform === "win32" && na.toLowerCase() === nb.toLowerCase());
 }
 
-/** 失败留痕：stdout + stderr 全文（同 router-commit.ts 的 describeError 口径；批 C 动该文件时收敛为公共 helper）。 */
+/** 失败留痕：stdout + stderr 全文（本仓唯一实现——批 C 收敛：router-commit.ts / router-worktree.ts 共用本 helper）。 */
 export function describeError(error: unknown): string {
 	if (typeof error === "object" && error !== null) {
 		const item = error as { stdout?: unknown; stderr?: unknown; message?: unknown; killed?: unknown };
@@ -183,7 +130,7 @@ export function describeError(error: unknown): string {
 			item.stdout && typeof item.stdout === "string" ? item.stdout : "",
 			item.stderr && typeof item.stderr === "string" ? item.stderr : "",
 			typeof item.message === "string" ? item.message : "",
-			item.killed === true ? "（命令超时被终止，按该仓失败处置）" : "",
+			item.killed === true ? "（命令超时被终止，按失败处置）" : "",
 		];
 		const text = parts.filter((part) => part !== "").join("\n");
 		if (text !== "") return text;

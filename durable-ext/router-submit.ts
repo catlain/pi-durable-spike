@@ -123,7 +123,7 @@ export const submitRuling = defineTool<
 >({
 	name: "submit_ruling",
 	description:
-		"提交一次阶段请示的裁决（每条请示的唯一出口；完成检查 done 同样经它提交）。file = 请示输入里列的条目文件名，seq = 请示序号；decision = approve | reject | ask_user，reason 必填一句话理由；approve 时非 done 请示必填 next（给 owner 的下一步说明）；ask_user 必填 question；仅 done 检查的 approve 必填 commit = { files: 本条目产物绝对路径数组, message: 提交说明 }。程序逐条校验：被拒绝时返回具体问题清单，逐条修正后重新调用本工具（同轮可多次重提），直到返回成功；未成功提交 = 本次请示留待下次唤醒重试。",
+		"提交一次阶段请示的裁决（每条请示的唯一出口；完成检查 done 同样经它提交）。file = 请示输入里列的条目文件名，seq = 请示序号；decision = approve | reject | ask_user，reason 必填一句话理由；approve 时非 done、非 stage_done(apply) 的请示必填 next（给 owner 的下一步说明）；ask_user 必填 question；done 检查与 stage_done(apply)（verify 通过）的 approve 必填 commit = { files: 本条目产物绝对路径数组, message: 提交说明 }。程序逐条校验：被拒绝时返回具体问题清单，逐条修正后重新调用本工具（同轮可多次重提），直到返回成功；未成功提交 = 本次请示留待下次唤醒重试。",
 	parameters: obj({
 		file: str(),
 		seq: int(),
