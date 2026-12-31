@@ -15,6 +15,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { ResetEntry } from "@earendil-works/pi-durable";
 import { Answer, QuestionsDoc } from "./question-store.ts";
+import { realignRouterCwd } from "./router-cwd.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { GateRequest, gateRequestKey, ROUTER_PERIOD_MS, RouterDoc, wakeKey } from "./router-doc.ts";
 
@@ -55,7 +56,10 @@ export async function enterSleep(
 	const doc = await runtime.snapshot(RouterDoc, ctx);
 	const conversationId = doc?.routerConversationId;
 	const handle = conversationId !== undefined ? await runtime.conversation(conversationId, ctx) : undefined;
-	if (handle !== undefined) {
+	if (handle !== undefined && conversationId !== undefined) {
+		// 入睡前校回（批 D §3.6，design D4 崩溃兑底）：阶段命令后中途崩溃遗留的检出根 cwd 在此无条件
+		// 校回扫描根（幂等 configure）——保证下一轮扫描以扫描根运行
+		await realignRouterCwd(runtime, conversationId, ctx);
 		await handle.submit(
 			{
 				type: "write",

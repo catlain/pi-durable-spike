@@ -3,7 +3,7 @@
 // 派发面；owner 两扩展都持有）。
 // 断言面对齐 specs/durable-session-hierarchy：
 // - 「owner 会话分诊」：instructions 注入 + 模型统一（design D9）+ 扩展挂载边界（design D15 ①②）；
-// - done 收口集成：done 请示 → 完成检查 approve + 程序提交 → closed（终态拒绝再回报）；
+// - done 集成：done 请示 → 完成检查 approve + 程序提交+提 PR → awaiting_merge（拒收再回报；批 D §3.4）；
 // - 「分诊结论可查」：分诊答复留会话记录。
 // 写侧断言（report_to_router 四形态 / 枚举收窄）见 owner-report.test.ts。
 // 隔离纪律：MemoryStorage + 手动钟 + 临时 git 仓（done 集成），绝不触碰 ~/.pi/durable/workbench.sqlite。
@@ -14,7 +14,7 @@ import { fauxAssistantMessage, waitFor } from "./support/faux-chat";
 import { makeRoute, OWNER_HOLD, ownerReport, transcriptText } from "./support/owner-harness";
 import { doneApproveWithCommit } from "./support/ruling-fixtures";
 import { firstRoundSubmission } from "./support/scan-fixtures";
-import { lastCommitSubject, makeGitBacklogEntry } from "./support/git-fixture";
+import { makeGitBacklogEntry } from "./support/git-fixture";
 import {
 	awaitSleepingRound,
 	armRoute,
@@ -58,7 +58,7 @@ describe("owner 会话（durable-session-hierarchy §4.1）", () => {
 		await opened.harness.close(context);
 	});
 
-	it("report done 写侧 → 分派 awaiting_gate（gate.kind=done）+ 信号唤醒 router → 完成检查 approve+提交后收口 closed；closed 是终态，再回报被拒绝", async () => {
+	it("report done 写侧 → 分派 awaiting_gate（gate.kind=done）+ 信号唤醒 router → 完成检查 approve+提交+提 PR → awaiting_merge（不再收口）；awaiting_merge 拒收再回报", async () => {
 		const cwd = tempDir("durable-owner-done-");
 		const entryPath = makeGitBacklogEntry(cwd, "c.md");
 		const opened = await openRouterHarness({ cwd, scanSubmission: firstRoundSubmission() });
@@ -72,13 +72,15 @@ describe("owner 会话（durable-session-hierarchy §4.1）", () => {
 		// router 会话收到完成检查输入（「完成检查」标记，requestId 带轮次）
 		const gateSubmission = await opened.storage.submissionByRequest(opened.conversationId, "router:gate:c.md:1:2", context);
 		expect(gateSubmission).toBeDefined();
-		// approve + 提交计划 → 程序执行提交 → closed（轮次随唤醒时点漂移，条件驱动断言）
-		await runRoundsUntil(opened.harness, opened.taskId, async () => (await dispatchOf(opened, "c.md"))?.status === "closed");
-		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "closed", reportSeq: 1, note: "最小修复已落地并验证" });
-		expect(lastCommitSubject(cwd)).toBe("test: 快速修复落地");
-		// closed 是终态：再回报被工具拒绝——记录不变（不递增 reportSeq、不重开、无新裁决输入）
+		// approve + 提交计划 → publisher（夹具假实现）成功 → awaiting_merge + prs 写回（批 D §3.4，design D6：
+		// 不再 closed——合并后收口归对账批 F；轮次随唤醒时点漂移，条件驱动断言）
+		await runRoundsUntil(opened.harness, opened.taskId, async () => (await dispatchOf(opened, "c.md"))?.status === "awaiting_merge");
+		const merged = await dispatchOf(opened, "c.md");
+		expect(merged).toMatchObject({ status: "awaiting_merge", reportSeq: 1, note: "最小修复已落地并验证" });
+		expect(merged?.prs).toEqual([expect.objectContaining({ phase: "work", state: "open" })]);
+		// awaiting_merge 拒收 owner 请示（owner-report.ts 写侧，批 B）：再回报被拒绝——记录不变
 		await ownerReport(opened, "c.md", { status: "stage_done", stage: "apply", summary: "再请示一次" }, ownerResponse);
-		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "closed", reportSeq: 1 });
+		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "awaiting_merge", reportSeq: 1 });
 		await opened.harness.close(context);
 	});
 

@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dispatchOwnerCwd, setDispatchWorktreeBuilder } from "../durable-ext/dispatch-worktree";
-import { RouterDoc } from "../durable-ext/router-doc";
+import { DEFAULT_ROUTER_CWD, RouterDoc } from "../durable-ext/router-doc";
 import { makeRoute, ownerReport, OWNER_HOLD, transcriptText } from "./support/owner-harness";
 import { firstRoundSubmission, singleNeedsDispatchSubmission } from "./support/scan-fixtures";
 import { writeScanSubmission } from "./support/scan-submission";
@@ -24,7 +24,7 @@ afterEach(() => {
 const ISLAND_RECORD = { repoRoot: "/fake/cluster/pi-backlog", path: "/fake/worktrees/workbench-c/git/github.com/catlain/pi-backlog", branch: "workbench/c-pi-backlog" };
 
 describe("dispatch 相位 worktree 接线（批 B 任务 2.3，design D2 / D4 / D11）", () => {
-	it("① 建立成功：builder 以 dispatch-id 调用、worktrees[] 与分派记录同落、owner cwd = 检出簇根、router 未配置 cwd", async () => {
+	it("① 建立成功：builder 以 dispatch-id 调用、worktrees[] 与分派记录同落、owner cwd = 检出簇根、router cwd 校回扫描根", async () => {
 		const calls: string[] = [];
 		const opened = await openRouterHarness({ scanSubmission: firstRoundSubmission() });
 		setDispatchWorktreeBuilder(fakeDispatchWorktreeBuilder({ calls, worktrees: [ISLAND_RECORD] }));
@@ -39,9 +39,10 @@ describe("dispatch 相位 worktree 接线（批 B 任务 2.3，design D2 / D4 / 
 		// owner cwd = per-dispatch 检出簇根（design D4：簇内相对路径与主检出口径逐字一致）
 		const owner = await opened.harness.conversation(record!.ownerConversationId, context);
 		expect((await owner!.agent(context)).cwd).toBe(dispatchOwnerCwd("c.md"));
-		// router 会话未配置 cwd（workbench env 回调据此回落 CLUSTER_ROOT）
+		// router 会话 cwd = 扫描根（批 D §3.6：gate 相位开头无条件校回 doc.cwd ?? DEFAULT_ROUTER_CWD；
+		// 本用例未注入 cwd，校回后 = DEFAULT_ROUTER_CWD = 簇根，workbench env 回调据此建执行环境）
 		const router = await opened.harness.conversation(opened.conversationId, context);
-		expect((await router!.agent(context)).cwd).toBeUndefined();
+		expect((await router!.agent(context)).cwd).toBe(DEFAULT_ROUTER_CWD);
 		await opened.harness.close(context);
 	});
 

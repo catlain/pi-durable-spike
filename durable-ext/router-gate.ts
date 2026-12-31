@@ -13,6 +13,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DispatchRecord } from "./dispatch-record.ts";
+import { realignRouterCwd } from "./router-cwd.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { DEFAULT_ROUTER_CWD, RouterDoc } from "./router-doc.ts";
 import { reconcileQuestions } from "./router-relay.ts";
@@ -32,6 +33,9 @@ export async function runGatePhase(runtime: LoopRuntime, round: number, ctx: Con
 	const conversationId = doc?.routerConversationId;
 	if (doc?.enabled !== true || conversationId === undefined) return;
 	const cwd = doc.cwd ?? DEFAULT_ROUTER_CWD;
+	// ⓪ 崩溃兑底（批 D §3.6，design D4）：上一轮阶段命令 run 后崩溃可能把 router cwd 遗留在检出根——
+	// gate 相位开头无条件校回扫描根（幂等 configure，configure 即写不读旧值）
+	await realignRouterCwd(runtime, conversationId, ctx);
 	const awaiting = Object.entries(doc.dispatches).filter(
 		([, record]) => record.status === "awaiting_gate" && record.reportSeq !== undefined,
 	);
@@ -59,7 +63,7 @@ async function resolveDispatch(
 	if (record.gate?.kind === "done") {
 		await resolveDoneGate(runtime, round, file, record, conversationId, cwd, ctx);
 	} else if (record.gate?.kind === "stage_done" && (record.gate.stage === "propose" || record.gate.stage === "apply")) {
-		await resolveStageCommandGate(runtime, round, file, record, conversationId, cwd, ctx);
+		await resolveStageCommandGate(runtime, round, file, record, conversationId, ctx);
 	} else {
 		await resolveStageGate(runtime, round, file, record, conversationId, ctx);
 	}

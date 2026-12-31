@@ -61,15 +61,14 @@ export const rulingAskUserNoQuestion = (seq = 1): RulingToolArgs => ({
 export const RULING_MALFORMED = "裁决完成，可以继续。";
 
 /**
- * verify 命令的裁决应答（stage_done(apply)；任务 3.3：verify 通过的 approve 必附提交计划（与 done 同标准，
- * next 不再强制——保留字段兼容投递文本断言））。
+ * verify 命令的裁决应答（stage_done(apply)；任务 3.3：verify 通过的 approve 必附提交计划（与 done 同标准）。
+ * 不带 next：程序侧投 owner 的告知用缺省文案（批 D §3.5：PR 已提、等待用户合并）——测试断言该路径。
  */
 export const VERIFY_APPROVE = (seq = 1): RulingToolArgs => ({
 	file: "c.md",
 	seq,
 	decision: "approve",
 	reason: "验证全绿，产物完整。",
-	next: "进入归档：由 router 运行 /opsx-archive。",
 	commit: { files: [EXISTING_PATH], message: "opsx(apply): change y 产物落地" },
 });
 export const VERIFY_REJECT = (seq = 1): RulingToolArgs => ({
@@ -79,21 +78,8 @@ export const VERIFY_REJECT = (seq = 1): RulingToolArgs => ({
 	reason: "测试未跑通，先补验证。",
 });
 
-/** archive 命令的裁决应答（同走 stage_done(apply) 校验——任务 3.3：approve 必附提交计划；approve 即收口）。 */
-export const ARCHIVE_APPROVE = (seq = 1): RulingToolArgs => ({
-	file: "c.md",
-	seq,
-	decision: "approve",
-	reason: "归档与核销完成。",
-	next: "事项完成，等待收口。",
-	commit: { files: [EXISTING_PATH], message: "opsx(archive): change y 归档产物" },
-});
-export const ARCHIVE_REJECT = (seq = 1): RulingToolArgs => ({
-	file: "c.md",
-	seq,
-	decision: "reject",
-	reason: "归档门未过：Design Note 未复校。",
-});
+// ARCHIVE_APPROVE / ARCHIVE_REJECT 已随批 D §3.5 删除（archive 命令移出 verify 链后零消费；批 F 归档链路
+// 接线时按新形态重加）。
 
 /**
  * done 完成检查的 approve（批 R1 任务 6.10，design D15 ④⑤；6.20 起为 submit_ruling 参数）：

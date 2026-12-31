@@ -8,12 +8,12 @@
 // - 无从得知（首次请示就没有 change 目录路径、分派无留存）：不提交阶段命令、不投裁决；先以独立 requestId
 //   `router:notice:<file>:<seq>:<round>` 给 owner 发程序侧通知（要求带产物路径重新请示），再在同一提交里标记该 seq
 //   已处理、分派回 dispatched、note 记原因——通知先投递后提交（标记后崩溃重放不得丢通知）。
-// 其余阶段命令用例（apply 链全流程 / archive reject / verify reject）见 router-stage-gate.test.ts。
+// 其余阶段命令用例（apply 链 PR 门禁 / publisher 失败 / verify reject）见 router-stage-gate.test.ts（批 D §3.5）。
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "./support/faux-chat";
 import { OWNER_HOLD, ownerReport, transcriptText } from "./support/owner-harness";
 import { expandCommand } from "../durable-ext/prompt-templates";
-import { ARCHIVE_APPROVE, VERIFY_APPROVE, VERIFY_REJECT } from "./support/ruling-fixtures";
+import { VERIFY_APPROVE, VERIFY_REJECT } from "./support/ruling-fixtures";
 import { armRoute, awaitSleepingRound, context, dispatchOf, openRouterHarness } from "./support/router-harness";
 import { firstRoundSubmission } from "./support/scan-fixtures";
 import { stageRoute } from "./support/stage-gate-testkit";
@@ -27,7 +27,7 @@ describe("阶段命令触发（批 R2 任务 6.11，design D15 ②③）", () =>
 	it("change 名无从得知（首次请示 artifacts 就无 change 目录路径、分派无留存）：不投阶段命令 + 程序侧通知 owner 补齐产物重新请示 + 分派回 dispatched", async () => {
 		const opened = await openRouterHarness({ scanSubmission: firstRoundSubmission() });
 		const ownerResponse = { current: OWNER_HOLD };
-		armRoute(opened, stageRoute(ownerResponse, { current: VERIFY_APPROVE() }, { current: ARCHIVE_APPROVE() }));
+		armRoute(opened, stageRoute(ownerResponse, { current: VERIFY_APPROVE() }));
 		await awaitSleepingRound(opened.harness, opened.taskId, 2);
 		await ownerReport(
 			opened,
@@ -60,7 +60,7 @@ describe("阶段命令触发（批 R2 任务 6.11，design D15 ②③）", () =>
 		const opened = await openRouterHarness({ cwd, scanSubmission: firstRoundSubmission() });
 		const ownerResponse = { current: OWNER_HOLD };
 		const verify = { current: VERIFY_REJECT() };
-		armRoute(opened, stageRoute(ownerResponse, verify, { current: ARCHIVE_APPROVE(2) }));
+		armRoute(opened, stageRoute(ownerResponse, verify));
 		await awaitSleepingRound(opened.harness, opened.taskId, 2);
 		// 第一次请示：产物含 change 目录路径 → 提取成功并写留存；verify 打回
 		await ownerReport(opened, "c.md", { status: "stage_done", stage: "apply", summary: "apply 完成", artifacts: ["/w/openspec/changes/y/proposal.md"] }, ownerResponse);
@@ -68,7 +68,8 @@ describe("阶段命令触发（批 R2 任务 6.11，design D15 ②③）", () =>
 		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "dispatched", reportSeq: 1, changeName: "y" });
 		const ownerId = (await dispatchOf(opened, "c.md"))!.ownerConversationId;
 		// 打回后重新请示：artifacts 为空（run5 实证形态）→ 回退留存的 change 名，照常提交 /opsx-verify y
-		// 第二次请示 seq = 2：裁决同步锚定新序号（submit_ruling 按 seq 匹配 reportSeq）
+		// 第二次请示 seq = 2：裁决同步锚定新序号（submit_ruling 按 seq 匹配 reportSeq）；verify approve →
+		// publisher（夹具假实现）成功 → awaiting_merge（批 D §3.5：不再 closed，合护后收口归批 F）
 		verify.current = VERIFY_APPROVE(2);
 		await ownerReport(opened, "c.md", { status: "stage_done", stage: "apply", summary: "补修完成", artifacts: [] }, ownerResponse);
 		await awaitSleepingRound(opened.harness, opened.taskId, 4);
@@ -76,7 +77,7 @@ describe("阶段命令触发（批 R2 任务 6.11，design D15 ②③）", () =>
 		const routerText = await transcriptText(opened.harness, opened.conversationId);
 		expect(routerText).toContain(expandCommand("/opsx-verify y", cwd).slice(0, 80));
 		expect(await opened.storage.submissionByRequest(ownerId, "router:notice:c.md:2:3", context)).toBeUndefined();
-		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "closed", reportSeq: 2, changeName: "y" });
+		expect(await dispatchOf(opened, "c.md")).toMatchObject({ status: "awaiting_merge", reportSeq: 2, changeName: "y" });
 		await opened.harness.close(context);
 	});
 });

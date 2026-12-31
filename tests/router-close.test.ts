@@ -1,23 +1,23 @@
 // done 收口核销挂账条目测试（change durable-router-owner-worker 批 O；5.1 run4 实证：owner 回报 done 后分派 closed
 // 但条目仍 open——OWNER_INSTRUCTIONS 对关闭条目零提及、程序收口只关分派记录）。断言面对齐
-// specs/durable-router-orchestration「owner 报完成则收口分派记录」：
+// specs/durable-router-orchestration：
 // - 单元（router-close.ts）：层级按存在性判定——项目层 / 全局层各核销一例；幂等（已 closed 不改写）；条目不存在
 //   → 两层各留一条失败、不抛错；
-// - 集成（gate 相位 ①）：owner done → 分派置 closed 的同一处条目被核销、closeNote 留痕、owner 的 note 不被覆盖；
-//   核销失败不阻断收口；router 会话零模型调用。
+// - 集成（durable-router-pr-gate 批 D §3.4：approve 改走 PR 门禁——不再提交即收口）：owner done →
+//   publisher 成功 → awaiting_merge + prs 写回，条目不核销（无 closeNote）；核销改在合并后收口触发（批 F §5），
+//   核销链路的单元覆盖保留在本文件单元段。
 // 隔离纪律：全局层目录由 backlog-engine.js（模块加载期）/ scan-input.ts（调用期）取 homedir()——vi.mock("node:os")
 // 把 homedir 指到临时目录（vi.mock 自动提升、先于被测模块导入；工厂内只用动态 import，不引用本文件顶层绑定）；
-// 项目层用临时 cwd 经 openRouterHarness({ cwd })。临时目录删除带重试（Windows 杀软延迟删除 → ENOTEMPTY，Design Note 陷阱）。
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// 项目层用临时 cwd 经 openRouterHarness({ cwd })；publisher 为 openRouterHarness 默认注入的假实现。
+// 临时目录删除带重试（Windows 杀软延迟删除 → ENOTEMPTY，Design Note 陷阱）。
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, afterAll, describe, expect, it, vi } from "vitest";
 import { executeAdd } from "../durable-ext/backlog-engine.js";
 import { closeDispatchedEntry, entryScopes } from "../durable-ext/router-close";
 import type { PiResult } from "../durable-ext/shared";
-import { dispatchThenApproveClose } from "./support/done-flow";
-import { lastCommitSubject, makeGitBacklogEntry } from "./support/git-fixture";
+import { dispatchThenApprovePublish } from "./support/done-flow";
+import { makeGitBacklogEntry } from "./support/git-fixture";
 import { context, dispatchOf, openRouterHarness } from "./support/router-harness";
 import { tempDirRegistry } from "./support/temp-dir-testkit";
 
@@ -47,7 +47,7 @@ function addEntry(cwd: string, scope: "project" | "global" = "project"): string 
 }
 
 /** 直接落一条最小条目文件（文件名须与夹具分类 JSON 一致，executeAdd 生成不了指定名；供单元外的特殊用例）。 */
-const entryStatusIs = (file: string, status: "open" | "closed"): boolean =>
+const entryStatusIs = (file: string, status: "open" | "in_progress" | "closed"): boolean =>
 	readFileSync(file, "utf-8").includes(`- 状态: ${status}`);
 
 afterEach(cleanupTempDirs);
@@ -87,7 +87,7 @@ describe("router-close：done 收口核销挂账条目（单元）", () => {
 		expect(entryStatusIs(file, "closed")).toBe(true);
 	});
 
-	it("条目不存在：两层各试一次、各留一条失败，不抛错（不阻断分派收口由集成用例断言）", () => {
+	it("条目不存在：两层各试一次、各留一条失败，不抛错（失败不阻断调用方流程；核销链路见 closeApprovedDispatch）", () => {
 		const cwd = tempDir("durable-close-missing-");
 		const outcomes = closeDispatchedEntry(cwd, "20990101-000000-zz.md");
 		expect(outcomes.map((outcome) => outcome.scope)).toEqual(["project", "global"]);
@@ -96,45 +96,31 @@ describe("router-close：done 收口核销挂账条目（单元）", () => {
 	});
 });
 
-describe("gate 相位 done 完成检查（集成：owner done → approve+提交 → 收口 + 条目核销）", () => {
-	it("项目层条目随分派收口一并核销：closeNote 留痕、owner 的回报摘要不被覆盖、提交计划由程序执行", async () => {
+describe("gate 相位 done 完成检查（集成：owner done → approve+提交+PR → awaiting_merge，不收口不核销）", () => {
+	it("approve → publisher 成功 → awaiting_merge + prs 写回（phase work）；条目不核销（无 closeNote，合并后收口归批 F）", async () => {
 		const cwd = tempDir("durable-close-harness-");
 		const entryPath = makeGitBacklogEntry(cwd, "c.md");
-		const opened = await dispatchThenApproveClose(cwd, "c.md", entryPath);
+		const opened = await dispatchThenApprovePublish(cwd, "c.md", entryPath);
 		const record = await dispatchOf(opened, "c.md");
 		expect(record).toMatchObject({
-			status: "closed",
+			status: "awaiting_merge",
 			reportSeq: 1,
 			note: "已修复",
 			gate: { kind: "done" },
 		});
-		// 收口处置完成清空待处置裁决（design D17）；裁决理由在投递文本与 note，提交留痕在 commit
+		// awaiting_merge 写回完成清空待处置裁决（design D17）；owner 的回报摘要保留在 note
 		expect(record?.ruling).toBeUndefined();
-		expect(record?.closeNote).toContain("项目层：已核销");
-		expect(record?.closeNote).not.toContain("核销失败");
-		// 提交计划由程序执行（design D15 ⑤）：条目文件已入临时仓提交（commit.result 留 git 输出首行）
+		// prs 写回（phase work / state open，假 publisher 夹具记录）；提交留痕在 commit
+		expect(record?.prs).toEqual([
+			expect.objectContaining({ phase: "work", state: "open", repo: "agent" }),
+		]);
 		expect(record?.commit).toMatchObject({ files: [entryPath], message: "test: 快速修复落地" });
 		expect(record?.commit?.result).toBeTruthy();
-		expect(entryStatusIs(entryPath, "closed")).toBe(true);
-		expect(lastCommitSubject(cwd)).toBe("test: 快速修复落地");
-		// status 不再干净是预期：核销（收口步）在提交后把条目改写为 closed，条目文件不进提交计划（只列产物）
-		await opened.harness.close(context);
-	});
-
-	it("条目文件不存在：提交仍执行（指向仓内其他文件）、核销失败只留痕（两层各一条），分派照常收口释放名额", async () => {
-		const cwd = tempDir("durable-close-harness-missing-");
-		// 仓内另建一个产物文件作为提交计划对象；条目文件不建（核销两层各失败一次，不阻断收口）
-		const artifact = join(cwd, "product.txt");
-		writeFileSync(artifact, "产物内容\n", "utf-8");
-		execFileSync("git", ["init", "-q"], { cwd });
-		execFileSync("git", ["config", "user.email", "test@example.com"], { cwd });
-		execFileSync("git", ["config", "user.name", "test"], { cwd });
-		const opened = await dispatchThenApproveClose(cwd, "c.md", artifact);
-		const record = await dispatchOf(opened, "c.md");
-		expect(record).toMatchObject({ status: "closed", note: "已修复" });
-		expect(record?.closeNote).toContain("项目层：核销失败");
-		expect(record?.closeNote).toContain("全局层：核销失败");
-		expect(lastCommitSubject(cwd)).toBe("test: 快速修复落地");
+		// 不收口不核销：无 closeNote（design D6：approve 后不再 closeApprovedDispatch）；条目非 closed
+		//（dispatch 相位对账补翻后为 in_progress——批 T design D16 ⑤；核销归合并后收口，批 F §5）
+		expect(record?.closeNote).toBeUndefined();
+		expect(entryStatusIs(entryPath, "closed")).toBe(false);
+		expect(entryStatusIs(entryPath, "in_progress") || entryStatusIs(entryPath, "open")).toBe(true);
 		await opened.harness.close(context);
 	});
 });

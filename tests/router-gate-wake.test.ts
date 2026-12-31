@@ -10,14 +10,14 @@
 //   再列被 checkSleep 拒绝），新 owner 的首次请示必须落在新键上才能立即唤醒。
 // 手段：faux 路由可异步（FauxResponseFactory 返回 Promise）——第一次裁决 run 停住，模拟 router 忙于裁决 #1 时
 // owner 又发请示 #2。隔离纪律：MemoryStorage + 手动钟；请示经 owner 的 report_to_router 真实写侧（两步法）。
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { ConversationId, TaskId } from "@earendil-works/pi-durable";
 import type { FauxResponseStep } from "@earendil-works/pi-ai/providers/faux";
 import { fauxAssistantMessage, fauxToolCall, textOf } from "./support/faux-chat";
-import { CLASSIFICATIONS_JSON, makeRoute, OWNER_HOLD, ownerReport, requestOnce } from "./support/owner-harness";
+import { CLASSIFICATIONS_JSON, makeRoute, OWNER_HOLD, ownerReport } from "./support/owner-harness";
 import { firstRoundSubmission } from "./support/scan-fixtures";
 import { writeScanSubmission } from "./support/scan-submission";
-import { doneApproveWithCommit } from "./support/ruling-fixtures";
-import { makeGitBacklogEntry } from "./support/git-fixture";
+import { RouterDoc } from "../durable-ext/router-doc";
 import {
 	armRoute,
 	awaitSleepingRound,
@@ -28,7 +28,6 @@ import {
 	rulingApprove,
 	rulingReject,
 } from "./support/router-harness";
-import { tempDirRegistry } from "./support/temp-dir-testkit";
 
 const PROPOSE_DONE = {
 	status: "stage_done",
@@ -36,11 +35,6 @@ const PROPOSE_DONE = {
 	summary: "四件套已起草",
 	artifacts: ["openspec/changes/x/proposal.md"],
 };
-
-/** 临时目录登记（done 收口用例的临时 git cwd；实现单源 tests/support/temp-dir-testkit.ts，afterEach 统一清理）。 */
-const { tempDir, cleanupTempDirs } = tempDirRegistry();
-
-afterEach(cleanupTempDirs);
 
 /** 可手动放行的 Promise（让裁决 run 停住）。 */
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -115,29 +109,32 @@ describe("router gate 相位：请示落在 router 运行期（design D13 ② / 
 	});
 
 	it("条目收口后重派：新 owner 的请示序号跨派单延续，首次请示即唤醒（信号键不撞上一派单已消费的 memo）", async () => {
-		const cwd = tempDir("durable-wake-redispatch-");
-		const entryPath = makeGitBacklogEntry(cwd, "c.md");
-		const opened = await openRouterHarness({ cwd, scanSubmission: firstRoundSubmission() });
-		// 第一任 owner 回报 done → 完成检查 approve + 程序提交 → closed（请示序号停在 1，信号键 c.md#1 已被消费）
-		const { record: closed } = await requestOnce(
-			opened,
-			{ status: "done", summary: "已修复" },
-			{ current: doneApproveWithCommit([entryPath]) },
-		);
-		expect(closed).toMatchObject({ status: "closed", reportSeq: 1 });
+		const opened = await openRouterHarness({ scanSubmission: firstRoundSubmission() });
+		// 第一任分派收口（批 D §3.4：closed 只由合并后收口产生——预置驱动；done 链路改 awaiting_merge）。
+		// 请示序号停在 1，信号键 c.md#1 已被消费
+		await awaitSleepingRound(opened.harness, opened.taskId, 2);
+		await opened.harness.commit(async (tx) => {
+			(await tx.doc(RouterDoc)).dispatches["c.md"] = {
+				ownerConversationId: 900 as ConversationId,
+				anchorTaskId: 900 as TaskId,
+				round: 1,
+				status: "closed",
+				reportSeq: 1,
+			};
+		}, context);
 		// 下一周期：分类仍把 c.md 列进 to_dispatch → 名额空出，重派新 owner；请示序号从 1 延续
 		const ownerResponse = { current: OWNER_HOLD };
 		armRoute(opened, makeRoute(ownerResponse, "收到。", { current: rulingApprove(2) }));
 		// 下一轮派单需要本轮提交（6.18 design D17）：sleeping 态写入，round 现取 doc.round = 下轮轮次
 		await writeScanSubmission(opened, firstRoundSubmission());
 		await nextRound(opened.harness, opened.taskId);
-		await awaitSleepingRound(opened.harness, opened.taskId, 4);
+		await awaitSleepingRound(opened.harness, opened.taskId, 3);
 		const redispatched = await dispatchOf(opened, "c.md");
 		expect(redispatched).toMatchObject({ status: "dispatched", reportSeq: 1 });
-		expect(redispatched?.ownerConversationId).not.toBe(closed?.ownerConversationId);
+		expect(redispatched?.ownerConversationId).not.toBe(900 as unknown as ConversationId);
 		// 新 owner 首次请示 = #2：入睡前已预接 c.md#2 → 立即唤醒，gate 以阶段命令裁决（requestId 带轮次），裁决投新 owner
 		await ownerReport(opened, "c.md", PROPOSE_DONE, ownerResponse);
-		expect((await awaitSleepingRound(opened.harness, opened.taskId, 5)).round).toBe(5);
+		expect((await awaitSleepingRound(opened.harness, opened.taskId, 4)).round).toBe(4);
 		expect(await dispatchOf(opened, "c.md")).toMatchObject({
 			status: "dispatched",
 			reportSeq: 2,
@@ -145,7 +142,7 @@ describe("router gate 相位：请示落在 router 运行期（design D13 ② / 
 			note: "四件套齐全，可以进入下一阶段。",
 		});
 		expect((await dispatchOf(opened, "c.md"))?.ruling).toBeUndefined();
-		expect(await opened.storage.submissionByRequest(opened.conversationId, "router:stage:c.md:2:propose:4", context)).toBeDefined();
+		expect(await opened.storage.submissionByRequest(opened.conversationId, "router:stage:c.md:2:propose:3", context)).toBeDefined();
 		const ownerId = redispatched!.ownerConversationId;
 		expect(await opened.storage.submissionByRequest(ownerId, "router:ruling:c.md:2", context)).toBeDefined();
 		await opened.harness.close(context);

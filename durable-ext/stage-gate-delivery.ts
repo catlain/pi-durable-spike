@@ -1,18 +1,18 @@
 // 阶段命令的投递侧（change durable-router-owner-worker 批 R2 任务 6.11；从 router-stage-gate.ts 拆出——
-// shepherd 200 行阈值；批 T 任务 6.20：处置完成在同一 commit 清空 record.ruling，design D17 防陈旧裁决重放）。
+// shepherd 200 行阈值；批 T 任务 6.20 清空 record.ruling；durable-router-pr-gate 批 D §3.5：verify approve
+// 改走 PR 门禁后，archiveRejectToOwner 退役（archive 命令移出 verify 链，归档改合并后对账触发——批 F §5）。
 // 与 ruling-delivery.ts（标准裁决投递，回 dispatched）的区别：
-// - verifyApproveNotice：apply 链 verify 通过的告知——分派保持 awaiting_gate（archive 还要在 gate 相位
-//   内继续跑，回 dispatched 会让核前置全失效、归档链断线）；投递 requestId 仍是 `router:ruling:<file>:<seq>`
-//   （这是 owner stage_done(apply) 请示的裁决），文本明确告知归档由 router 运行、期间结束本轮不做动作。
-// - archiveRejectToOwner：归档 reject 的打回——requestId `router:archive-rejected:<file>:<seq>:<round>`
-//   独立键（verify 的 approve 已占用 `router:ruling:<file>:<seq>`，同键二次投递会被会话级 requestId
-//   去重吞掉，owner 收不到打回）；分派回 dispatched，owner 补正后重新 stage_done(apply)。
+// - verifyApproveNotice：apply 链 verify 通过的告知——awaiting_merge 写回由 gate-publish 的
+//   publishAndMarkAwaitingMerge 同一 commit 负责，落定后才投 owner（先写回后投递，理由见调用方
+//   router-stage-gate.ts）；本函数只投递，无 commit；改动已提交并提 PR，等用户在
+//   GitHub 审查与合并；投递 requestId 仍是 `router:ruling:<file>:<seq>`（owner stage_done(apply) 请示的裁决）。
 // - missingChangeNotice / rememberChangeName（run5 缺口修复，挂账 20261231-121143-51）：change 名先从本次请示的
 //   产物提取、取不到回退分派留存的 changeName；都取不到时程序侧通知 owner 补齐产物重新请示，并在同一提交里
 //   标记该 seq 已处理、分派回 dispatched（此前只 markAttempted 留痕不通知，分派永久卡 awaiting_gate）。
 //   提取成功即写留存（rememberChangeName）。
-// 先投递后 commit（投递后 commit 前崩溃 → 重放再投被同 requestId 去重兜底）；commit 内按 seq 复核
-// 前置状态（awaiting_gate && reportSeq === seq）。
+// missingChangeNotice 先投递后 commit（通知丢失会让 owner 卡 awaiting_gate 永不重新请示——行为后果，顺序不能反）；
+// verifyApproveNotice 相反、先写回后投递（丢告知无行为后果，重跑整轮 verify 才是代价）——两种顺序按崩溃窗口
+// 各自的代价选，不是统一口径。
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { GateRuling } from "./gate-contract.ts";
@@ -21,7 +21,7 @@ import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
 import type { DispatchRecord } from "./dispatch-record.ts";
 
-/** verify 通过的告知文本（owner 不跑归档——归档归 router，明确告知期间不动）。 */
+/** verify 通过的告知文本（改动已提交并提 PR，等用户审查与合并；归档改合并后对账触发，owner 无需动作）。 */
 function rulingNotice(file: string, ruling: GateRuling): string {
 	return [
 		`【router 裁决 · 放行】你对条目 ${file} 的阶段请示已被 router 裁决：approve。`,
@@ -31,12 +31,13 @@ function rulingNotice(file: string, ruling: GateRuling): string {
 }
 
 /**
- * apply 链 verify approve：投 owner 告知（next 说明进归档）+ 裁决写回，但分派保持 awaiting_gate
- * （router-stage-gate.ts 随后继续提交 /opsx-archive）。
+ * apply 链 verify approve：投 owner 告知（PR 已提、等待用户在 GitHub 审查与合并）。只投递不 commit——
+ * awaiting_merge 写回与 ruling 清空由 gate-publish.ts 的 publishAndMarkAwaitingMerge 同一 commit 负责
+ * （design D6；先写回后投递——写回落定分派即离开 awaiting_gate，gate 不再重处理本请示；写回后投递前崩溃
+ * 只是 owner transcript 少一条告知，awaiting_merge 拒收请示、owner 无后续动作，无行为后果）。
  */
 export async function verifyApproveNotice(
 	runtime: LoopRuntime,
-	round: number,
 	file: string,
 	seq: number,
 	record: DispatchRecord,
@@ -45,7 +46,7 @@ export async function verifyApproveNotice(
 ): Promise<void> {
 	const notice: GateRuling = {
 		...ruling,
-		next: ruling.next ?? "verify 通过：router 正在运行 /opsx-archive 归档（归档由 router 执行）。结束本轮等待；归档完成程序收口，归档发现问题会打回。",
+		next: ruling.next ?? "verify 通过：改动已提交并提 PR，等待用户在 GitHub 审查与合并。结束本轮等待；合并后由对账触发归档与收口，PR 被关闭未合并会打回重做。",
 	};
 	const owner = await runtime.conversation(record.ownerConversationId, ctx);
 	if (owner !== undefined) {
@@ -59,64 +60,6 @@ export async function verifyApproveNotice(
 			ctx,
 		);
 	}
-	await runtime.commit(
-		async (tx) => {
-			const d = await tx.doc(RouterDoc);
-			const current = d.dispatches[file];
-			if (current === undefined || current.status !== "awaiting_gate" || current.reportSeq !== seq) {
-				return undefined;
-			}
-			current.gateAttemptedSeq = seq;
-			// verify 处置完成清空待处置裁决（design D17：防陈旧裁决被重放——归档命令的裁决需重新提交）
-			delete current.ruling;
-			current.note = ruling.reason;
-			return undefined;
-		},
-		ctx,
-	);
-}
-
-/** 归档 reject 的投回（独立 requestId 免撞 verify approve 已占用的裁决键）+ 分派回 dispatched。 */
-export async function archiveRejectToOwner(
-	runtime: LoopRuntime,
-	round: number,
-	file: string,
-	seq: number,
-	record: DispatchRecord,
-	reason: string,
-	ctx: Context,
-): Promise<void> {
-	const owner = await runtime.conversation(record.ownerConversationId, ctx);
-	if (owner !== undefined) {
-		await owner.submit(
-			{
-				type: "input",
-				content: [
-					`【router 裁决 · 打回】你对条目 ${file} 的 apply 阶段请示已通过 verify，但 router 运行 /opsx-archive 归档未通过：${reason}`,
-					"按理由补正后，对 apply 阶段再次经 report_to_router（status=stage_done，stage=apply）请示；不要跳到下一阶段。",
-				].join("\n"),
-				requestId: `router:archive-rejected:${file}:${seq}:${round}`,
-				whenBusy: "followUp",
-			},
-			ctx,
-		);
-	}
-	await runtime.commit(
-		async (tx) => {
-			const d = await tx.doc(RouterDoc);
-			const current = d.dispatches[file];
-			if (current === undefined || current.status !== "awaiting_gate" || current.reportSeq !== seq) {
-				return undefined;
-			}
-			current.status = "dispatched";
-			current.gateAttemptedSeq = seq;
-			// 处置完成清空待处置裁决（design D17：防陈旧裁决被重放；裁决理由经 note 留痕）
-			delete current.ruling;
-			current.note = reason;
-			return undefined;
-		},
-		ctx,
-	);
 }
 
 /** 分派记录留存 change 名（本次请示产物里提取到时写入；已相同则不写）。 */

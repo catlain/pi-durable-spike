@@ -25,12 +25,11 @@ export function makeBacklogEntry(cwd: string, fileName: string): string {
 	return entryPath;
 }
 
-/** 阶段命令路由：按 what 分流（「验证（verify）」/「归档（archive）」各给各的裁决）；裁决形态同 makeRoute
- * （对象 = submit_ruling 工具调用，字符串 = 纯文本不提交）；其余同 makeRoute。 */
+/** 阶段命令路由（批 D §3.5：archive 命令移出 verify 链——verify 是唯一阶段命令裁决点，删 archive 段）；
+ * 裁决形态同 makeRoute（对象 = submit_ruling 工具调用，字符串 = 纯文本不提交）；其余同 makeRoute。 */
 export function stageRoute(
 	ownerResponse: { current: OwnerResponseFactory },
 	verify: { current: RulingToolArgs | string },
-	archive: { current: RulingToolArgs | string },
 ): FauxResponseStep {
 	return (request) => {
 		const last = [...request.messages].reverse().find((message) => message.role !== "system");
@@ -38,7 +37,7 @@ export function stageRoute(
 		const text = textOf(last as { role: string; content: unknown } | undefined);
 		if (text?.includes("轮扫描")) return fauxAssistantMessage(CLASSIFICATIONS_JSON);
 		if (text?.includes("【阶段命令")) {
-			const step = text?.includes("归档（archive）") ? archive.current : verify.current;
+			const step = verify.current;
 			if (typeof step === "string") return fauxAssistantMessage(step);
 			return fauxAssistantMessage([fauxToolCall("submit_ruling", step as never)], { stopReason: "toolUse" });
 		}
