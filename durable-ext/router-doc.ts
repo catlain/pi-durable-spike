@@ -4,7 +4,7 @@
 // RouterDoc，放中间层避免 router.ts ↔ router-loop.ts 循环导入；question.ts 经 router.ts 的
 // re-export 引用，既有引用路径不变。design D8：router 跨轮状态的唯一事实源。
 import { fileURLToPath } from "node:url";
-import { obj, str } from "@earendil-works/pi-schema";
+import { obj, opt, str } from "@earendil-works/pi-schema";
 import {
 	defineDoc,
 	defineSignal,
@@ -91,6 +91,12 @@ export const RouterDoc = defineDoc<{
 	/** 本轮四分类结论（键 = backlog 文件名，每轮全量覆写；任务 3.3 写回落点，design D3 / D12）。 */
 	classifications: Record<string, ClassificationRecord>;
 	/**
+	 * 合并后归档直推开关（change durable-router-pr-gate 任务 1.3，design D9）：缺省 false——归档产物
+	 * push 归档分支 + 提归档 PR（对齐 release-please「后续 PR」模式）；开 = 归档分支直推默认分支
+	 * （bypass 反模式，需用户接受 bypass 才开；push 被分支保护拦截即按归档失败留痕投回 router）。
+	 */
+	archiveDirect?: boolean;
+	/**
 	 * 本轮已提交的扫描结论（批 T 任务 6.18，design D17）：router 会话经 submit_scan_result 工具提交、
 	 * 程序内按标准校验合格后写入；dispatch 相位只读它、不再解析会话回答文本。round = 提交时的 doc.round
 	 * （与本轮 checkpoint 轮次一致），submittedAt = 提交时刻（durable 时钟）。每轮提交覆写；缺省 = 本轮
@@ -133,6 +139,18 @@ export const GateRequest = defineSignal({
 });
 
 /**
+ * PR 对账提前唤醒信号（change durable-router-pr-gate 任务 1.3，design D7）：审查会话在 GitHub 合并 PR
+ * 后经 HTTP 端点 POST /api/pr-check 投递（端点接线归批 C §6），唤醒 sleeping 的 router 常驻任务，
+ * gate 相位开头先对账 awaiting_merge 分派的 PR 状态（低频轮询兜底不变）。负载只带投递方备注
+ * （对账以 DispatchRecord.prs[] 为据，信号只负责唤醒，design D8 同款口径）。
+ */
+export const PrCheck = defineSignal({
+	name: "workbench.pr-check",
+	version: 1,
+	schema: obj({ note: opt(str()) }),
+});
+
+/**
  * router 常驻任务 sleeping 信号键的代数后缀（design D4 ② / D13 ②）：durable 的 sleeping signals 是带截止
  * 时间的等待槽位而非常驻订阅——到点唤醒时未等到值的键被标记 expired（再投递返回 closed、再列被
  * checkSleep 拒绝而任务 fault；signals.ts sleepWake / deliverSignal）。所以每次入睡都用全新键：业务键 +
@@ -145,4 +163,9 @@ export function wakeKey(key: string, round: number): string {
 /** GateRequest 的信号键：`<backlogFile>#<seq>`（每次请示唯一，序号跨派单调延）+ 代数后缀（wakeKey）。 */
 export function gateRequestKey(file: string, seq: number, round: number): string {
 	return wakeKey(`${file}#${seq}`, round);
+}
+
+/** PrCheck 的信号键：`pr-check` + 代数后缀（wakeKey）——同 Answer / GateRequest 键理（design D7）。 */
+export function prCheckKey(round: number): string {
+	return wakeKey("pr-check", round);
 }

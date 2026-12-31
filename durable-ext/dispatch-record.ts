@@ -42,6 +42,51 @@ export type CommitPlanRecord = {
 	round?: number;
 };
 
+/**
+ * 一个分派名下的 worktree 检出记录（change durable-router-pr-gate 任务 1.2，design D2）：派单建检出
+ * 后写回，收口清理（removeDispatchWorktrees）逐仓消费；strict JSON 下无值的键不写。
+ */
+export type WorktreeRecord = {
+	/** 检出对应的仓根（主检出侧：外层仓 ~/.pi/agent / 岛仓 <簇根>/<岛名>；git fetch / branch -D 在此执行）。 */
+	repoRoot: string;
+	/** worktree 检出路径（外层仓 = dispatchWorktreeRoot；岛仓 = dispatchClusterRoot 下同构挂载）。 */
+	path: string;
+	/** 检出上的工作分支（workbench/<dispatch-id>-<仓短名>）。 */
+	branch: string;
+	/**
+	 * node_modules junction 是否已建（任务 2.1，审查 M7）：岛仓检出建联接复用主检出依赖——true = 已建，
+	 * false = 建失败（提交时据此注入 SKIP_TESTS=1，批 C 消费）；外层仓不建联接，键不写（缺省 = 不适用）。
+	 */
+	nodeModulesLinked?: boolean;
+	/** junction 建失败的原因留痕（nodeModulesLinked === false 时写；联接成功 / 不适用时不写）。 */
+	junctionNote?: string;
+};
+
+/**
+ * 一个分派名下的一张 PR（change durable-router-pr-gate 任务 1.2，design D6 / D9）：提 PR 后写回
+ * DispatchRecord.prs[]，PR 状态对账（gate 相位轮询 / pr-check 提前唤醒）在此记录上推进三态。
+ */
+export type PrRecord = {
+	/** 仓短名（design D2：外层仓 agent / 岛仓岛目录名；PR 清单展示与打回重置定位用）。 */
+	repo: string;
+	/** 仓根（主检出侧，对账时的 git 操作锚点）。 */
+	repoRoot: string;
+	/** PR 的 head 分支（workbench/<dispatch-id>-<仓短名>）。 */
+	branch: string;
+	/** PR 所属阶段：work = 工作 PR（提交产物）；archive = 归档 PR（合并后归档产物，design D9）。 */
+	phase: "work" | "archive";
+	/** PR 编号（gh pr create 成功后回填；未创建成功不写）。 */
+	number?: number;
+	/** PR URL（gh pr create 成功后回填；gh pr view / edit 的定位键）。 */
+	url?: string;
+	/** PR 当前状态（对账推进：open → merged / closed）。 */
+	state: "open" | "merged" | "closed";
+	/** 合并时刻（ISO 8601 字符串，gh pr view --json mergedAt 原样；merged 时写）。 */
+	mergedAt?: string;
+	/** 合并提交 SHA（gh pr view --json mergeCommit 原样；merged 时写，D13 台账登记用）。 */
+	mergeCommit?: string;
+};
+
 /** 分派台账记录（design D8：dispatches: Record<backlogFile, …>，键 = backlog 文件名）。 */
 export type DispatchRecord = {
 	ownerConversationId: ConversationId;
@@ -50,13 +95,18 @@ export type DispatchRecord = {
 	round: number;
 	/**
 	 * 分派状态取值域（批 R1 任务 6.10 修订，design D15 ④：`done` 退役——owner 的完成回报是请示，
-	 * 落 awaiting_gate，router 检查 approve + 程序提交后才 closed）：
+	 * 落 awaiting_gate，router 检查 approve + 程序提交后才 closed；change durable-router-pr-gate
+	 * 任务 1.2 增第五值 awaiting_merge，design D6）：
 	 * - `dispatched`：已派单、owner 进行中（router 派单时写入；裁决 / 答复转交后回到此态）。
 	 * - `awaiting_gate`：owner 已请示（stage_done / blocked / needs_user / done），等 router 裁决（design D6 / D13 / D15）。
 	 * - `needs_user`：router 裁决 ask_user，待用户答复（答复经 router-relay 转交 owner 后回 dispatched）。
+	 * - `awaiting_merge`：提交已落分支、PR 已提，等用户在 GitHub 审查与合并（design D6）：占活跃名额
+	 *   （非 closed 即活跃）、不进 gate 请示裁决（gate 相位筛 awaiting_gate，天然不命中）、不再收 owner
+	 *   请示驱动（owner-report.ts 写侧拒收、sleeping signals 不预接其请示键）；全部 PR merged 后收口，
+	 *   PR closed 未合并打回 dispatched。
 	 * - `closed`：分派已收口（释放名额；记录保留供复核，不计入活跃分派集）。
 	 */
-	status: "dispatched" | "awaiting_gate" | "needs_user" | "closed";
+	status: "dispatched" | "awaiting_gate" | "needs_user" | "awaiting_merge" | "closed";
 	/** 分诊 route（批 R1 任务 6.9，design D15 ①：分诊归 router——派单时由 to_dispatch 带入）。 */
 	route?: "quick_fix" | "change";
 	/** 分诊理由（与 route 同源于 to_dispatch.triage_reason；owner 认为判错经 needs_user 请改判）。 */
@@ -84,6 +134,12 @@ export type DispatchRecord = {
 	ruling?: Ruling;
 	/** 最近一次提交计划与执行留痕（done 检查 approve 后写入；失败时含失败输出，design D15 ⑤）。 */
 	commit?: CommitPlanRecord;
+	/** 本分派的 worktree 检出记录（任务 2.1 建成后写回；清理成功后清空——批 C 收口接线，design D11）。 */
+	worktrees?: WorktreeRecord[];
+	/** 本分派已提的 PR 清单（任务 3.2 写回、批 C；打回重置时旧记录以 note 留痕后清空，design D6）。 */
+	prs?: PrRecord[];
+	/** 收口清理留痕（任务 2.2：removeDispatchWorktrees 失败原因；清理失败不阻断收口、下一轮重试，design D11）。 */
+	cleanupNote?: string;
 	/** 最近一次回报摘要 / 裁决理由。 */
 	note?: string;
 	/**

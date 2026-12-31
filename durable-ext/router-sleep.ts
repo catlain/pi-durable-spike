@@ -76,7 +76,10 @@ export async function enterSleep(
 			.filter((question) => question.status === "open")
 			.map((question) => Answer.key(wakeKey(question.key, gen))),
 		...Object.entries(doc?.dispatches ?? {})
-			.filter(([, record]) => record.status !== "closed")
+			// 预接「下一次请示」键的分派集合（design D6，change durable-router-pr-gate）：closed 已收口、
+			// awaiting_merge 等 PR 合并（owner 请示写侧已被 owner-report.ts 拒收，预接只会留下到点 expired
+			// 的死槽位）——都不再收 owner 请示驱动，不预接。
+			.filter(([, record]) => record.status !== "closed" && record.status !== "awaiting_merge")
 			.map(([file, record]) => GateRequest.key(gateRequestKey(file, (record.reportSeq ?? 0) + 1, gen))),
 	];
 	// ③ 同一 commit：doc.round / doc.nextScanAt 与 checkpoint 轮次同事务写入（design D8 的 round 计数入状态

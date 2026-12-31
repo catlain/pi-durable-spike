@@ -82,12 +82,23 @@ export const reportToRouter = defineTool<
 			};
 		}
 		let signalResult: SignalResult | undefined;
+		// line 内拒因带出（同 signalResult 外部变量先例）：closed 是终态（gate 收口后不再接受回报）；
+		// awaiting_merge 等 PR 合并不再收 owner 请示驱动（design D6，PR 对账归 gate 相位），两者都拒收
+		let rejectReason: string | undefined;
 		const committed = await api.commit(
 			async (tx) => {
 				const doc = await tx.doc(RouterDoc);
 				const record = doc.dispatches[file];
-				// line 内复核：closed 是终态（gate 收口后不再接受回报）
-				if (record === undefined || record.status === "closed") return undefined;
+				// line 内复核：closed 是终态（gate 收口后不再接受回报）；awaiting_merge 不再收 owner 请示（design D6）
+				if (record === undefined) return undefined;
+				if (record.status === "closed") {
+					rejectReason = "已收口（closed），终态不再接受回报";
+					return undefined;
+				}
+				if (record.status === "awaiting_merge") {
+					rejectReason = "提交已落分支、PR 已提，正在等用户在 GitHub 审查与合并（awaiting_merge）——该阶段不再接受 owner 请示，PR 状态对账由 router 在 gate 相位推进，请等待 router 的下一份输入";
+					return undefined;
+				}
 				const seq = (record.reportSeq ?? 0) + 1;
 				// 先投唤醒信号（读任务表：须在本 commit 首次表写之前），再改分派记录（doc 写不算表写）
 				if (doc.routerTaskId !== undefined) {
@@ -118,7 +129,7 @@ export const reportToRouter = defineTool<
 			ctx,
 		);
 		if (committed === undefined) {
-			return { output: [{ type: "text", text: `回报被拒绝：条目 ${file} 的分派已收口（closed）。` }] };
+			return { output: [{ type: "text", text: `回报被拒绝：条目 ${file} 的分派${rejectReason ?? "不存在或不在可回报状态"}。` }] };
 		}
 		const signalNote =
 			signalResult === undefined

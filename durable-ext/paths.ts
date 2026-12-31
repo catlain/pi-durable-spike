@@ -5,10 +5,49 @@
 // 扫描输入读的是「全局层 + 簇根项目层」，这条它自己下一轮也扫不到。
 // 本文件是唯一来源：workbench.ts 的执行环境目录与需要簇根的模块都从这里取（本文件在
 // <簇根>/pi-durable-spike/durable-ext/ 下，上跳两级）。
-import { dirname, resolve } from "node:path";
+// change durable-router-pr-gate 任务 1.1：新增 worktree 派生面（design D2）——per-dispatch 检出根与
+// 仓短名约定。全部是纯路径派生（无 IO），测试注入临时目录即可，不碰真实仓。
+import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** 群岛簇主场（catlain/）——durable 会话的工作区。 */
 export const CLUSTER_ROOT = resolve(here, "..", "..");
+
+/** 簇根所属主仓根（外层仓主检出，~/.pi/agent；design D2 的 {{mainWorktree}}）。 */
+export const MAIN_REPO_ROOT = resolve(CLUSTER_ROOT, "..", "..");
+
+/**
+ * worktree 检出总根（任务 1.1，design D2）：`~/.pi/agent.worktrees`——沿用 zenobius
+ * @zenobius/pi-worktrees 先例 `{{mainWorktree}}.worktrees`（~/.pi/agent → ~/.pi/agent.worktrees）。
+ * 必须在主检出之外（worktree 不能嵌套在另一工作树内），也不碰外层仓 /git/ 白名单与忽略规则。
+ */
+export const WORKTREE_ROOT = `${MAIN_REPO_ROOT}.worktrees`;
+
+/** per-dispatch 检出根（任务 1.1，design D2）：`<WORKTREE_ROOT>/workbench-<dispatch-id>/`，外层仓检出。 */
+export function dispatchWorktreeRoot(dispatchId: string): string {
+	return resolve(WORKTREE_ROOT, `workbench-${dispatchId}`);
+}
+
+/**
+ * per-dispatch 检出根下的簇根子目录（任务 1.1，design D2）：`<根>/git/github.com/catlain/`——与主检出
+ * CLUSTER_ROOT 的相对位置一致（外层仓相对主仓根 = git/github.com/catlain）。owner cwd 指向它，
+ * 簇内相对路径（openspec/…、docs/…、.pi/backlog/…）与主检出簇根口径逐字一致。
+ */
+export function dispatchClusterRoot(dispatchId: string): string {
+	return resolve(dispatchWorktreeRoot(dispatchId), "git", "github.com", "catlain");
+}
+
+/** 外层仓的仓短名（分支 slug 用，design D2）：`agent`。 */
+export const OUTER_REPO_SLUG = "agent";
+
+/**
+ * 仓短名（任务 1.1，design D2 分支名 slug）：外层仓 = `agent`；岛仓 = 岛目录名。
+ * 分支名只需仓内唯一，仓短名让同一条目跨仓的多分支互不碰撞、且在 PR 列表里一眼看出对应条目与仓。
+ */
+export function repoSlug(dispatchId: string, repoRoot: string): string {
+	const resolved = resolve(repoRoot);
+	if (resolved === dispatchWorktreeRoot(dispatchId)) return OUTER_REPO_SLUG;
+	return basename(resolved);
+}
