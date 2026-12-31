@@ -1,6 +1,7 @@
 // 提 PR 流程测试（change durable-router-pr-gate 任务 3.2，design D6；router-pr.ts / router-pr-body.ts）。
 // 断言面（随批测试⑤—⑧ + PR 正文纯函数）：
-// ⑤ push + gh pr create + 互引回填：假 gh 断言 --base = 默认分支 / --head = 工作分支 / 标题 = 提交说明首行 /
+// ⑤ push refspec 正向断言（工作分支而非默认分支，任务 8.2 补缺）+ 假 gh 断言 --base = 默认分支 /
+//   --head = 工作分支 / 标题 = 提交说明首行 /
 //   create 正文无兄弟段；≥2 仓第二轮 gh pr edit 正文含兄弟 PR 链接、条目名、route、curl 提示；
 // ⑥ 失败三态——push 失败（全文留痕、不产 prs、gh 未被调用）/ 双仓第二仓 create 失败（已成功仓如实返回、
 //   不执行互引）/ create 报 already exists（解析 URL 复用，重试兜底）+ edit 失败（backfilled=false、prs 全返回）；
@@ -51,11 +52,18 @@ describe("buildPrBody / firstLineOf / prNumberFromUrl（纯函数）", () => {
 });
 
 describe("pushAndCreatePrs · push + createPr + 互引回填（任务 3.2，design D6）", () => {
-	it("⑤ 双仓：create 参数（--base 默认分支 / --head 工作分支 / 标题 = 首行）；第二轮 edit 正文含兄弟 PR 链接", async () => {
+	it("⑤ 双仓：push refspec = 工作分支（不推默认分支）+ create 参数（--base 默认分支 / --head 工作分支 / 标题 = 首行）；第二轮 edit 正文含兄弟 PR 链接", async () => {
 		const { targets } = makePrTargets();
 		const calls: GhCall[] = [];
-		const result = await pushAndCreatePrs(targets, BODY, { runGh: fakeGh({}, calls) });
+		const gitCalls: string[] = [];
+		const result = await pushAndCreatePrs(targets, BODY, { runGit: fakeGit(gitCalls), runGh: fakeGh({}, calls) });
 		expect(result.ok).toBe(true);
+		// push refspec 正向断言（任务 8.2「不 push 默认分支」）：每仓 `git push -u origin <workbench/…>`，
+		// refspec 逐字为工作分支、无一条推 master / main（⑧ 是默认分支拒绝的负向面，此处补正向面）
+		expect(gitCalls.filter((line) => line.startsWith("push "))).toEqual([
+			"push -u origin workbench/d1-agent",
+			"push -u origin workbench/d1-pi-backlog",
+		]);
 		expect(result.backfilled).toBe(true);
 		// prs 可直接写 DispatchRecord.prs[]：仓短名 / 仓根 / 分支 / phase / 编号 / URL / open
 		expect(result.prs).toHaveLength(2);
