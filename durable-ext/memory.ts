@@ -12,10 +12,11 @@ import {
 	resolveMemoryInjection,
 } from "./memory-engine.js";
 import { memoryIndexResult } from "./memory-index.ts";
+import { CLUSTER_ROOT } from "./paths.ts";
 import { cwdOf, toDurable, type PiResult } from "./shared.ts";
 
-/** pi-memory 源目录（取 prompts / memory-prompt.md 静态文件） */
-const MEMORY_SRC = "C:/Users/Administrator/.pi/agent/git/github.com/catlain/pi-memory";
+/** pi-memory 源目录（取 prompts / memory-prompt.md 静态文件）；由簇根推导，不写死用户绝对路径 */
+export const MEMORY_SRC = path.resolve(CLUSTER_ROOT, "pi-memory");
 
 let updateDescription = "";
 try {
