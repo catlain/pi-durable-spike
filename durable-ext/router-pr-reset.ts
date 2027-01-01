@@ -43,6 +43,38 @@ export async function rejectClosedPrToOwner(
 	);
 }
 
+/**
+ * 冲突告知投回 owner（change router-pr-conflict-reconcile 任务 2.3，design D2）：形态复用
+ * rejectClosedPrToOwner（同一程序侧通知通道、同一「非 router 裁决」前缀、同一 requestId 命名法，换
+ * `router:pr-conflict:` 轴）。冲突不改变任何状态——文案写明「由审查会话 rebase 解冲突，Router 不处理
+ * （不 rebase、不打回）」。先投递后 commit 的顺序由调用方保证（任务 2.5：告知丢失 = owner 不知道要
+ * rebase，分派永久卡 awaiting_merge）；同轮重放按 requestId 去重。
+ */
+export async function notifyConflictingPrs(
+	runtime: LoopRuntime,
+	round: number,
+	file: string,
+	record: DispatchRecord,
+	conflictUrls: readonly string[],
+	ctx: Context,
+): Promise<void> {
+	const owner = await runtime.conversation(record.ownerConversationId, ctx);
+	if (owner === undefined) return;
+	await owner.submit(
+		{
+			type: "input",
+			content: [
+				`【程序侧通知 · 非 router 裁决】你对条目 ${file} 的以下 PR 与 base 分支存在合并冲突（CONFLICTING）：${conflictUrls.join("、")}`,
+				"由审查会话 rebase 解冲突后 force-with-lease push，Router 不处理（不 rebase、不打回）。",
+				"分派仍为 awaiting_merge、PR 仍为 open，解冲突后照常等用户合并。",
+			].join("\n"),
+			requestId: `router:pr-conflict:${file}:${record.reportSeq ?? 0}:${round}`,
+			whenBusy: "followUp",
+		},
+		ctx,
+	);
+}
+
 /** 打回重置（批 K 任务 10.2 ④ 改名，原 writeBackClosedDispatch——名字读作「写回 closed」，实际方向相反）：
  * 打回重置：清 prs / ruling，status 回 dispatched（note 留痕旧 prs[] 摘要）。reason 缺省空 = PR closed 路径
  * （批 E 现有文案）；传值 = 归档裁决未通过路径（design D9 补段：reject / ask_user 同形态打回，note 一并留痕

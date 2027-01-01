@@ -43,6 +43,20 @@ describe("buildPrBody / firstLineOf / prNumberFromUrl（纯函数）", () => {
 		expect(linked).not.toContain("仅此一张");
 	});
 
+	it("正文含冲突处置提示一行（change router-pr-conflict-reconcile 任务 4.6）：CONFLICTING → 审查会话 rebase 解冲突，Router 不处理", () => {
+		const text = buildPrBody({ ...BODY, changeName: "router-pr-conflict-reconcile" });
+		expect(text).toContain(
+			"> 若本 PR 显示 CONFLICTING，请审查会话 rebase 到 base 分支最新提交解冲突后 force-with-lease push；Router 不处理冲突（不 rebase、不打回）。",
+		);
+		// 提示行紧跟在 curl 提前唤醒提示之后（同一尾段）
+		const curlLine = text.split("\n").find((line) => line.includes("curl -X POST"));
+		const conflictLine = text.split("\n").find((line) => line.includes("若本 PR 显示 CONFLICTING"));
+		expect(curlLine).toBeDefined();
+		expect(conflictLine).toBeDefined();
+		expect(text.split("\n").indexOf(conflictLine!)).toBe(text.split("\n").indexOf(curlLine!) + 1);
+		expect(buildPrBody({ entryName: "x.md", message: "m" })).toContain("Router 不处理冲突"); // 无兄弟段也写
+	});
+
 	it("firstLineOf 取首行；prNumberFromUrl 解析尾段编号", () => {
 		expect(firstLineOf("标题行\n正文")).toBe("标题行");
 		expect(firstLineOf("")).toBe("");

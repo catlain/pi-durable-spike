@@ -86,6 +86,13 @@ export type PrRecord = {
 	/** 合并提交 SHA（gh pr view --json mergeCommit 原样；merged 时写，D13 台账登记用）。 */
 	mergeCommit?: string;
 	/**
+	 * 冲突留痕（change router-pr-conflict-reconcile 任务 1.2，design D3）：对账拿到 `mergeable === "CONFLICTING"`
+	 * 时写 `conflict: true`，不再冲突 / 转 merged 或 closed 时删掉该键（strict JSON 条件展开——无值不写键）。
+	 * 本字段同时承担「已告知冲突」的去重记忆：写回前各 PR 上 `conflict === true` 的 URL 集合 = 上轮已告知集合，
+	 * 与本轮 CONFLICTING 集合比较，集合变化（新标上冲突 / 已告知的 URL 不再冲突）才投递告知（不给每轮重发留痕）。
+	 */
+	conflict?: true;
+	/**
 	 * 留痕（批 F §5.3，design D9）：archiveDirect 直推成功视同归档 PR merged 时写（url 可空）；
 	 * 归档 PR 记录不写（与其他 PrRecord 同构）。
 	 */

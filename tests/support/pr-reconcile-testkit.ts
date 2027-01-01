@@ -1,7 +1,6 @@
 // PR 对账接缝的测试夹具（change durable-router-pr-gate 批 E；形态同 publish-testkit.ts / worktree-testkit.ts
 // ——shepherd 200 行阈值单列文件）。
-// 隔离纪律（任务书硬约束）：夹具假实现记录调用入参，绝不真实 gh pr view、绝不真实 git fetch、绝不写真实
-// 守卫台账、绝不触碰真实 ~/.pi/agent.worktrees（openRouterHarness 默认注入；需定制返回的用例 open 后覆盖注入）。
+// 隔离纪律（任务书硬约束）：夹具假实现记录入参，绝不真实 gh pr view / git fetch / 写真实守卫台账 / 触碰真实 ~/.pi/agent.worktrees（openRouterHarness 默认注入）。
 import { createServer } from "node:http";
 import { AddressInfo } from "node:net";
 import type { Context } from "@earendil-works/chord/context";
@@ -32,6 +31,7 @@ export type LedgerCall = { readonly treeOid: string; readonly repoRoot: string }
 /**
  * 假 gh pr view 执行面：按 options.state 返回 gh --json 输出（缺省 OPEN——对账无害态，既有链路零影响）；
  * MERGED 附 mergedAt + mergeCommit.oid；error 设置则抛错（gh 报错留痕路径）。calls 收查询的 PR url。
+ * mergeable（change router-pr-conflict-reconcile 任务 4.1）：传入才写该字段，缺省不写 → 既有用例不变。
  */
 export function fakePrViewGh(
 	options: {
@@ -39,6 +39,7 @@ export function fakePrViewGh(
 		readonly state?: "OPEN" | "MERGED" | "CLOSED";
 		readonly mergedAt?: string;
 		readonly mergeCommitOid?: string;
+		readonly mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 		readonly error?: string;
 	} = {},
 ): GhRunner {
@@ -54,6 +55,7 @@ export function fakePrViewGh(
 						mergeCommit: { oid: options.mergeCommitOid ?? "a".repeat(40) },
 					}
 				: {}),
+			...(options.mergeable !== undefined ? { mergeable: options.mergeable } : {}),
 		};
 		return { stdout: JSON.stringify(payload), stderr: "" };
 	};
@@ -80,14 +82,11 @@ export function fakeLedgerRegistrar(
 ): LedgerRegistrar {
 	return async (treeOid, repoRoot) => {
 		options.calls?.push({ treeOid, repoRoot });
-		return {
-			ok: options.ok !== false,
-			text: options.text ?? `[ledger] 树 OID 新登记：${treeOid}`,
-		};
+		return { ok: options.ok !== false, text: options.text ?? `[ledger] 树 OID 新登记：${treeOid}` };
 	};
 }
 
-/** 假清理面（4.2 补清重试）：calls 收 `<dispatchId>:<worktrees 数>`；ok=false 模拟清理失败（cleanupNote 路径）。 */
+/** 假清理面（4.2 补清重试）：calls 收 `<dispatchId>:<worktrees 数>`。 */
 export function fakePrWorktreeRemover(
 	options: { readonly calls?: string[]; readonly ok?: boolean; readonly text?: string } = {},
 ): DispatchWorktreeRemover {
@@ -100,10 +99,17 @@ export function fakePrWorktreeRemover(
 // ─── 领域夹具（对账用例的单源 helper；两测试文件共用）─────────────────────────────────
 
 export const PR_URL = "https://github.com/catlain/agent-home/pull/11";
+/** 第二张 open PR（任务 4.4 冲突集合变化用例：另一张 PR 新变 CONFLICTING）。 */
+export const PR_URL_2 = "https://github.com/catlain/agent-home/pull/12";
 export const REPO_ROOT = "/fake/main-repo";
 export const TREE_OID = "b".repeat(40);
 export const MERGE_COMMIT_OID = "c".repeat(40);
 export const MERGED_AT = "2026-12-31T10:00:00Z";
+
+/** 第二张 open PR 夹具记录（同仓另一张 PR；仅 url / number 不同）。 */
+export function prRecord2(overrides: Partial<PrRecord> = {}): PrRecord {
+	return prRecord({ number: 12, url: PR_URL_2, ...overrides });
+}
 
 /** open PR 夹具记录（phase work、外层仓形态；对账面只消费 url / repoRoot / state）。 */
 export function prRecord(overrides: Partial<PrRecord> = {}): PrRecord {
@@ -119,12 +125,12 @@ export function prRecord(overrides: Partial<PrRecord> = {}): PrRecord {
 	};
 }
 
-/** awaiting_merge 分派夹具（owner / anchor 由 presetDispatch 借 router 自身 id 占位）。 */
+/** awaiting_merge 分派夹具（owner / anchor 由 presetDispatch 占位——对账面只看 status 与 prs）。 */
 export function awaitingMergeRecord(prs: PrRecord[]): Partial<DispatchRecord> & Pick<DispatchRecord, "status"> {
 	return { status: "awaiting_merge", reportSeq: 1, prs };
 }
 
-/** 预置一条分派记录（status 必填；owner / anchor / round 缺省借 router 自身 id 与 1 占位——对账面只看 status 与 prs）。 */
+/** 预置一条分派记录（status 必填；owner / anchor / round 缺省借 router 自身 id 与 1 占位）。 */
 export async function presetDispatch(
 	opened: RouterOpened,
 	record: Partial<DispatchRecord> & Pick<DispatchRecord, "status">,
@@ -153,7 +159,7 @@ export async function openRoundWithPreset(
 
 /**
  * openRouterHarness 的默认注入（OPEN 无害态 + 记录面）：跑 gate 相位的既有 / 新用例不经真实 gh / git /
- * 台账 / 清理。返回各假面（用例内按需读 calls）；定制返回的用例 open 后用 set* 覆盖注入。
+ * 台账 / 清理。返回各假面；定制返回的用例 open 后用 set* 覆盖注入。
  */
 export function installDefaultPrReconcileFakes() {
 	const gh = fakePrViewGh();
@@ -189,8 +195,6 @@ export async function startPrCheckServer(harness: Harness): Promise<{ base: stri
 	const { port } = server.address() as AddressInfo;
 	return {
 		base: `http://127.0.0.1:${port}`,
-		close: async () => {
-			await new Promise<void>((resolve) => server.close(() => resolve()));
-		},
+		close: async () => void (await new Promise<void>((resolve) => server.close(() => resolve()))),
 	};
 }

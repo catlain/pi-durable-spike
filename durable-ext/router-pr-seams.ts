@@ -19,8 +19,17 @@ const execFileAsync = promisify(execFile);
 /** 台账 CLI 路径（design D13：仓级内容门台账登记入口在簇根 scripts/git-guard/；登记仓 = 进程 cwd）。 */
 export const GATE_LEDGER_SCRIPT = join(CLUSTER_ROOT, "scripts", "git-guard", "git_guard_gate_ledger.py");
 
-/** `gh pr view --json state,mergedAt,mergeCommit` 的输出形态（mergeCommit 是 {oid} 包装；未合并可为 null）。 */
-export type PrViewPayload = { state?: string; mergedAt?: string | null; mergeCommit?: { oid?: string } | null };
+/**
+ * `gh pr view --json state,mergedAt,mergeCommit,mergeable` 的输出形态（mergeCommit 是 {oid} 包装；未合并可为 null）。
+ * `mergeable` = GitHub 异步计算的合并可行性（取值 `MERGEABLE` / `CONFLICTING` / `UNKNOWN`；`UNKNOWN` 是尚未算完的
+ * 瞬时态，按非冲突处理，等下一轮再看——change router-pr-conflict-reconcile 任务 1.1，design D1）。
+ */
+export type PrViewPayload = {
+	state?: string;
+	mergedAt?: string | null;
+	mergeCommit?: { oid?: string } | null;
+	mergeable?: string | null;
+};
 
 /** 台账登记接缝（design D13）：入参 = mergeCommit 树 OID（40/64 位纯 hex，revspec 先 rev-parse 解析）与登记仓根。 */
 export type LedgerRegistrar = (treeOid: string, repoRoot: string) => Promise<{ ok: boolean; text: string }>;
