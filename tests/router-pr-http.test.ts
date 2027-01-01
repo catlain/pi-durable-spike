@@ -126,7 +126,7 @@ describe("POST /api/pr-check（durable-router-orchestration「合并后经端点
 			expect(res.status).toBe(200);
 			await awaitSleepingRound(opened.harness, opened.taskId, 4);
 			// gate 相位开头对账发生：gh pr view 被调（提前唤醒不等 30 分钟周期）且 merged 写回
-			expect(ghCalls).toContainEqual(`pr view ${prRecord().url} --json state,mergedAt,mergeCommit`);
+			expect(ghCalls).toContainEqual(`pr view ${prRecord().url} --json state,mergedAt,mergeCommit,mergeable`);
 			const record = await dispatchOf(opened, "c.md");
 			expect(record?.prs?.[0]).toMatchObject({ state: "merged", mergedAt: "2026-12-31T11:00:00Z" });
 			expect(record?.status).toBe("awaiting_merge");

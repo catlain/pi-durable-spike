@@ -49,6 +49,7 @@ export function buildPrBody(input: PrBodyInput): string {
 	lines.push(
 		"",
 		`> 合并后请执行 \`curl -X POST ${WORKBENCH_HTTP_ORIGIN}/api/pr-check\` 提前唤醒对账（否则最长 30 分钟后自动对账）。`,
+		"> 若本 PR 显示 CONFLICTING，请审查会话 rebase 到 base 分支最新提交解冲突后 force-with-lease push；Router 不处理冲突（不 rebase、不打回）。",
 		"",
 	);
 	return lines.join("\n");

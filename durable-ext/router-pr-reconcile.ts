@@ -19,7 +19,7 @@ import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
 import { registerLedgerEntry, reconcileGitRun, viewPr, type PrViewPayload } from "./router-pr-seams.ts";
 import { GH_TIMEOUT_MS } from "./router-pr-types.ts";
-import { rejectClosedPrToOwner, resetDispatchFromAwaitingMerge } from "./router-pr-reset.ts";
+import { notifyConflictingPrs, rejectClosedPrToOwner, resetDispatchFromAwaitingMerge } from "./router-pr-reset.ts";
 import { maybeCloseMergedDispatch } from "./router-close-merged.ts";
 import { describeError, WORKTREE_TIMEOUT_MS } from "./worktree-git.ts";
 
@@ -57,17 +57,21 @@ async function reconcileOneDispatch(
 	}
 	const merged: PrRecord[] = [];
 	const failures: string[] = [];
+	const conflicting: PrRecord[] = [];
 	let closedUnmerged = false;
 	for (const pr of open) {
 		try {
 			const { stdout } = await viewPr(
-				["pr", "view", pr.url!, "--json", "state,mergedAt,mergeCommit"],
+				["pr", "view", pr.url!, "--json", "state,mergedAt,mergeCommit,mergeable"],
 				pr.repoRoot,
 				GH_TIMEOUT_MS,
 			);
 			const payload = JSON.parse(stdout) as PrViewPayload;
 			if (payload.state === "OPEN") {
-				continue; // open 保持不动（awaiting_merge 继续等用户合并）
+				// open 保持不动；仅 mergeable === "CONFLICTING" 时收进冲突集合留痕 + 告知（任务 2.1 / design
+				// D1）——不改任何状态；UNKNOWN / MERGEABLE / 缺失一律按非冲突处理
+				if (payload.mergeable === "CONFLICTING") conflicting.push(pr);
+				continue;
 			}
 			if (payload.state === "MERGED") {
 				// merged → 先 fetch + 台账登记合并树（design D13，审查 B1）；登记失败 PR 保持 open 下一轮重试
@@ -76,8 +80,9 @@ async function reconcileOneDispatch(
 					failures.push(`${pr.url}: ${outcome.text}`);
 					continue;
 				}
+				const { conflict: _dropped, ...rest } = pr; // 转 merged 清掉冲突留痕键（任务 2.4）
 				merged.push({
-					...pr,
+					...rest,
 					state: "merged",
 					...(payload.mergedAt ? { mergedAt: payload.mergedAt } : {}),
 					mergeCommit: payload.mergeCommit?.oid ?? "",
@@ -106,15 +111,43 @@ async function reconcileOneDispatch(
 		await resetDispatchFromAwaitingMerge(runtime, round, file, ctx);
 		return;
 	}
-	if (merged.length === 0) return;
+	// 冲突集合变化判据（任务 2.2 / design D3）：本轮 CONFLICTING 的 URL 集合 vs 上轮已告知集合（写回前
+	// 各 PR 上 conflict === true 的 URL）——排序后拼接做纯数据比较；集合未变则不重复投递。
+	const conflictUrls = urlsKey(conflicting.map((pr) => pr.url));
+	const toldUrls = urlsKey(prs.filter((pr) => pr.conflict === true).map((pr) => pr.url));
+	const conflictUrlsChanged = conflictUrls !== toldUrls;
+	// 冲突解除的轮次也要写回（任务 2.2 后半 + 2.4）：toldUrls 非空 = 上轮已告知过冲突，本轮不再冲突
+	// 也得跑 commit 把那批 conflict 键清掉（否则旧冲突被当成活跃，下次集合比较会错位）
+	if (merged.length === 0 && conflicting.length === 0 && toldUrls === "") return;
+	// 投递在 commit 之前（任务 2.5 / design D2：告知丢失 = owner 不知道要 rebase；同轮重放按 requestId
+	// router:pr-conflict:<file>:<seq>:<round> 去重，被拒不穿失败）
+	if (conflictUrlsChanged && conflicting.length > 0) {
+		await notifyConflictingPrs(
+			runtime,
+			round,
+			file,
+			record,
+			conflicting.map((pr) => pr.url ?? ""),
+			ctx,
+		);
+	}
 	await runtime.commit(
 		async (tx) => {
 			const d = await tx.doc(RouterDoc);
 			const current = d.dispatches[file];
 			if (current === undefined || current.status !== "awaiting_merge") return undefined;
 			// 按 url 合并写回（既有非 open 记录原样保留）；全部 PR merged 时停在状态已更新 + 台账已登记——
-			// 「prs[] 全 merged」的归档 / 收口处置由批 F §5（change）/ 批 G §6（quick_fix）在此接续
-			current.prs = (current.prs ?? []).map((pr) => merged.find((m) => m.url === pr.url) ?? pr);
+			// 「prs[] 全 merged」的归档 / 收口处置由批 F §5（change）/ 批 G §6（quick_fix）在此接续。
+			// 冲突现值同一次 commit 写回（任务 2.4）：冲突的标 conflict: true、不再冲突的删掉该键
+			// （strict JSON 条件展开）；merged 记录已在上面清键。
+			current.prs = (current.prs ?? []).map((pr) => {
+				const m = merged.find((candidate) => candidate.url === pr.url);
+				if (m !== undefined) return m;
+				if (pr.state !== "open") return pr;
+				const isConflicting = conflicting.some((candidate) => candidate.url === pr.url);
+				const { conflict: _dropped, ...rest } = pr;
+				return isConflicting ? { ...rest, conflict: true as const } : rest;
+			});
 			return undefined;
 		},
 		ctx,
@@ -129,6 +162,14 @@ async function reconcileOneDispatch(
 	// quick_fix 全 merged 在这里直接收口——6.3 与 change route 的差别仅此一处）。选在 maybeStartArchiveFlow
 	// 之后：同轮先归档（提 archive PR）再判收口，判定读到的是含 archive 记录的终态 prs。
 	await maybeCloseMergedDispatch(runtime, file, ctx);
+}
+
+/** 冲突集合比较键（任务 2.2）：URL 去排序后拼接——集合等价性比较用，不落盘。 */
+function urlsKey(urls: readonly (string | undefined)[]): string {
+	return urls
+		.filter((url): url is string => typeof url === "string" && url !== "")
+		.sort()
+		.join("\n");
 }
 
 /**
