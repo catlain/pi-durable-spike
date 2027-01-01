@@ -8,6 +8,7 @@
 // 五分支的 closed / invalid / not_found 经 vi.spyOn(harness, "signal") mock 返回值稳定构造
 //（question-channel.test.ts:110 spyOn 先例）；delivered / 未接线 / 未入睡 / ⑥ 走真时序。
 // 隔离纪律：MemoryStorage + 手动钟；HTTP 监听 listen(0) 临时端口（startPrCheckServer）。
+// 负载口径两用例（{} 按无负载 / 非 string note 透传 invalid）拆至 router-pr-http-payload.test.ts（批 L 任务 11.1，200 行阈值）。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RouterDoc } from "../durable-ext/router-doc";
 import { setPrViewGh } from "../durable-ext/router-pr-seams";
@@ -16,7 +17,6 @@ import {
 	context,
 	fakePrViewGh,
 	openRoundWithPreset,
-	presetDispatch,
 	prRecord,
 	restorePrReconcileFakes,
 	startPrCheckServer,
@@ -171,19 +171,4 @@ describe("POST /api/pr-check（durable-router-orchestration「合并后经端点
 		}
 	});
 
-	it("⑤ 非 string 的 note 原样透传 → schema 校验拒 → 400 invalid（fail-loud 不静默丢弃）", async () => {
-		const opened = await openRouterHarness();
-		await awaitSleepingRound(opened.harness, opened.taskId, 2);
-		setPrViewGh(fakePrViewGh({ state: "OPEN" }));
-		await openRoundWithPreset(opened, awaitingMergeRecord([prRecord()]));
-		const server = await startPrCheckServer(opened.harness);
-		try {
-			const res = await post(server.base, { note: 123 });
-			expect(res.status).toBe(400);
-			expect(String(res.payload.error)).toContain("invalid");
-		} finally {
-			await server.close();
-			await opened.harness.close(context);
-		}
-	});
 });

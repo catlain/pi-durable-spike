@@ -25,15 +25,19 @@ const json = (res: import("node:http").ServerResponse, status: number, payload: 
 	res.end(JSON.stringify(payload));
 };
 
-/** PrCheck 负载读取（note 可选备注；空 body / 非法 JSON 按无负载处理——负载只是备注，解析失败不阻断唤醒）。 */
+/**
+ * PrCheck 负载读取（note 可选备注；负载只是备注，解析失败不阻断唤醒）。无负载口径（tasks 11.1）：
+ * 空 body / 非法 JSON / 合法 JSON 但无 note 键（payload.note === undefined，如 {} body）→ {}。
+ * 非 string 的 note（数字 / null 等）原样透传给 schema 校验（invalid 分支可经端点触达，fail-loud 不静默丢弃）。
+ */
 async function readNote(req: import("node:http").IncomingMessage): Promise<{ note?: string }> {
 	try {
 		const chunks: Buffer[] = [];
 		for await (const chunk of req) chunks.push(chunk as Buffer);
 		if (chunks.length === 0) return {};
 		const payload = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Record<string, unknown>;
+		if (payload.note === undefined) return {};
 		if (typeof payload.note === "string") return { note: payload.note };
-		// 非 string 的 note 原样透传给 schema 校验（invalid 分支可经端点触达，fail-loud 不静默丢弃）
 		return { note: payload.note } as { note?: string };
 	} catch {
 		return {};

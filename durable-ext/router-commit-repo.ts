@@ -6,17 +6,22 @@
 // - 幂等重试（审查 M2）：`git status --porcelain -- <pathspec>` 空 且 pathspec 全在分支 HEAD
 //   （`git cat-file -e HEAD:<path>`）→ 跳过 add / commit（action: "already-committed"），调用方直接进
 //   push 与提 PR（防 nothing-to-commit 死循环）；
-// - junction 失败（record.nodeModulesLinked === false，审查 M7）→ commit 注入 SKIP_TESTS=1（只豁免守卫
-//   钩子 ④ vitest 段，守卫 ①②③ 与台账登记不受影响）并在留痕注明；
+// - worktree 提交一律注入 SKIP_TESTS=1（tasks 11.2，真机首跑修订：有检出记录 record 即注入，主检出仓无
+//   记录不注入——联接成功但岛仓 coverage 不达阈值时 ④ 段同样必拦，不注入则 commit-failed 每 30 分钟死
+//   循环；只豁免守卫钩子 ④ vitest 段，守卫 ①②③ 与台账登记不受影响）并在提交说明追加留痕行；
 // - pathspec 一律 posix 斜杠（status / cat-file 的 rev:path 口径，Windows 反斜杠路径先归一）；
 // - 失败 throw（execFile 错误对象或断言 Error），由调用方 catch 后 describeError 全文留痕处置。
+import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { WorktreeRecord } from "./dispatch-record.ts";
 import { defaultGit, gitOk } from "./worktree-git.ts";
 import type { WorktreeGitRunner } from "./worktree-types.ts";
 
-/** 单仓提交结果（router-commit.ts 聚合进 CommitExecution.repos；组合入口据此 push + 提 PR）。 */
-export type RepoCommitOutcome = {
+/** 提交说明追加的留痕行（tasks 11.2，口径同 apply-log：④ 段豁免 / coverage 债条目号 / 测试门承接）。 */
+const SKIP_TESTS_NOTE =
+	"④ 段（vitest）经 SKIP_TESTS=1 豁免（coverage 债 20261231-234410-e2：58% < 90%）；守卫 ①②③ 与台账登记不豁免；测试门由 /opsx-verify 99.3 承接";
+
+/** 单仓提交结果（router-commit.ts 聚合进 CommitExecution.repos；组合入口据此 push + 提 PR）。 */export type RepoCommitOutcome = {
 	/** 提交实际所在的 toplevel（主检出仓根或 worktree 检出根；PrRecord.repoRoot 用它）。 */
 	readonly repoRoot: string;
 	/** 该仓当前分支（workbench/<dispatch-id>-<slug>；主检出仓 = 其检出分支）。 */
@@ -39,7 +44,7 @@ export type CommitRepoGroupInput = {
 	readonly timeoutMs: number;
 	/** worktree 总根（toplevel 在其下 → workbench/ 前缀断言生效；调用方传 WORKTREE_ROOT 或注入值）。 */
 	readonly worktreeRoot: string;
-	/** 该仓对应的检出记录（按 toplevel = record.path 匹配；主检出仓无记录 → SKIP_TESTS 不适用）。 */
+	/** 该仓对应的检出记录（按 toplevel = record.path 匹配；有记录 → 一律注入 SKIP_TESTS，主检出仓无记录不注入）。 */
 	readonly record?: WorktreeRecord;
 	/** git 执行面（缺省 defaultGit；测试注入 spy 断言 add / commit 调用与 env 透传）。 */
 	readonly runGit?: WorktreeGitRunner;
@@ -76,9 +81,19 @@ export async function commitRepoGroup(input: CommitRepoGroupInput): Promise<Repo
 		return { repoRoot: input.repoRoot, branch, action: "already-committed" };
 	}
 	await runGit(["add", "--", ...input.pathspecs], input.repoRoot, input.timeoutMs);
-	const injectSkip = input.record?.nodeModulesLinked === false;
+	// worktree 提交一律注入（tasks 11.2，真机首跑修订）：有检出记录即注入——联接成功但岛仓 coverage 不达
+	// 阈值（20261231-234410-e2：58% < 90%）时钩子 ④ vitest 段同样必拦；主检出仓无记录不注入
+	const injectSkip = input.record !== undefined;
 	const env = injectSkip ? { ...process.env, SKIP_TESTS: "1" } : undefined;
-	const { stdout } = await runGit(["commit", "-F", input.msgFile, "--", ...input.pathspecs], input.repoRoot, input.timeoutMs, env);
+	// 提交说明追加留痕行（口径同 apply-log）——写旁路文件不动共享 msgFile（多仓计划里主检出仓不注入、
+	// 说明不带留痕；旁路文件在 msgFile 同目录，随调用方 executeCommitPlan 的 finally 整目录清理）
+	let commitFile = input.msgFile;
+	if (injectSkip) {
+		commitFile = `${input.msgFile}.skip-tests`;
+		const base = readFileSync(input.msgFile, "utf-8").replace(/\n+$/, "");
+		writeFileSync(commitFile, `${base}\n\n${SKIP_TESTS_NOTE}\n`, "utf-8");
+	}
+	const { stdout } = await runGit(["commit", "-F", commitFile, "--", ...input.pathspecs], input.repoRoot, input.timeoutMs, env);
 	return {
 		repoRoot: input.repoRoot,
 		branch,
@@ -86,7 +101,11 @@ export async function commitRepoGroup(input: CommitRepoGroupInput): Promise<Repo
 		summary: stdout.split("\n")[0] ?? "",
 		...(injectSkip
 			? {
-					note: `已注入 SKIP_TESTS=1（检出 node_modules 联接失败：${input.record?.junctionNote ?? "原因见检出记录"}）——只豁免守卫钩子的 vitest 段，守卫与其余段不受影响`,
+					note: `已注入 SKIP_TESTS=1（worktree 提交一律注入，tasks 11.2；${SKIP_TESTS_NOTE}${
+						input.record?.nodeModulesLinked === false
+							? `；检出 node_modules 联接失败：${input.record?.junctionNote ?? "原因见检出记录"}`
+							: ""
+					}）`,
 				}
 			: {}),
 	};

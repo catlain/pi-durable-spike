@@ -5,8 +5,8 @@
 // ② workbench 前缀断言：检出分支不带前缀 → fail-loud 按提交失败处置（防误提交默认分支）；
 // ③ 幂等重试（审查 M2）：工作区干净且产物全在分支 HEAD → 跳过 add / commit（spy 断言未调用）；
 //   部分文件未在 HEAD → 正常提交；
-// ④ SKIP_TESTS 注入（审查 M7）：junction 失败（nodeModulesLinked === false）仓 commit env 带
-//   SKIP_TESTS=1 并留痕；联接正常仓不注入。
+// ④ SKIP_TESTS 注入（审查 M7）拆至 router-commit-skip-tests.test.ts（批 L 任务 11.2 新口径：worktree
+//   提交一律注入 + 提交说明留痕行；旧口径「junction 失败才注入」由该文件 11.2 用例改写取代）。
 // 隔离纪律（任务书硬约束）：全部在临时目录内的 git 仓与 worktree 检出执行，worktreeRoot 注入临时目录，
 // 绝不触碰真实 ~/.pi/agent 主检出与 ~/.pi/agent.worktrees。
 import { writeFileSync } from "node:fs";
@@ -138,49 +138,4 @@ describe("executeCommitPlan · 幂等重试与 SKIP_TESTS 注入（审查 M2 / M
 		expect(git(["cat-file", "-e", `HEAD:b.md`], wtPath));
 	});
 
-	it("④ junction 失败仓 commit 注入 SKIP_TESTS=1 并留痕；nodeModulesLinked = true 仓不注入", async () => {
-		const root = tempDir("durable-commit-skip-");
-		const mainRepo = makeSeededRepo(join(root, "main"), "main");
-		const worktreeRoot = join(root, "worktrees");
-		const wtPath = makeCheckout(mainRepo, worktreeRoot, "d5");
-		const file = join(wtPath, "artifact.md");
-		writeFileSync(file, "产物\n", "utf-8");
-		const opts = { allowRoot: [mainRepo, worktreeRoot], worktreeRoot, timeoutMs: 30_000 };
-		const failedCalls: { args: string[]; env?: NodeJS.ProcessEnv }[] = [];
-		const failed = await executeCommitPlan(
-			{ files: [file], message: "feat: junction 失败仓" },
-			{
-				...opts,
-				runGit: spyGit(failedCalls),
-				worktrees: [
-					{
-						repoRoot: mainRepo,
-						path: wtPath,
-						branch: "workbench/d5-agent",
-						nodeModulesLinked: false,
-						junctionNote: "主检出无 node_modules",
-					},
-				],
-			},
-		);
-		expect(failed.ok).toBe(true);
-		const commitCall = failedCalls.find((call) => call.args[0] === "commit");
-		expect(commitCall?.env?.SKIP_TESTS).toBe("1");
-		expect(failed.text).toContain("SKIP_TESTS=1");
-		expect(failed.text).toContain("主检出无 node_modules");
-		// 对照：联接正常（nodeModulesLinked = true）→ 不注入
-		writeFileSync(file, "产物 v2\n", "utf-8");
-		const okCalls: { args: string[]; env?: NodeJS.ProcessEnv }[] = [];
-		const linked = await executeCommitPlan(
-			{ files: [file], message: "feat: 联接正常仓" },
-			{
-				...opts,
-				runGit: spyGit(okCalls),
-				worktrees: [{ repoRoot: mainRepo, path: wtPath, branch: "workbench/d5-agent", nodeModulesLinked: true }],
-			},
-		);
-		expect(linked.ok).toBe(true);
-		expect(okCalls.find((call) => call.args[0] === "commit")?.env?.SKIP_TESTS).toBeUndefined();
-		expect(linked.text).not.toContain("SKIP_TESTS=1");
-	});
 });

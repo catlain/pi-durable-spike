@@ -16,7 +16,8 @@
 //    的文件在 worktree 检出里；
 // ② toplevel 落在 worktree 总根之下 → 断言当前分支带 workbench/ 前缀（否则按提交失败处置，fail-loud）；
 // ③ 幂等重试（审查 M2）：工作区干净且 files 全在分支 HEAD → 跳过 add / commit 直接进 push 与提 PR；
-// ④ junction 失败（WorktreeRecord.nodeModulesLinked === false）的仓 commit 注入 SKIP_TESTS=1 并留痕注明；
+// ④ worktree 提交一律注入 SKIP_TESTS=1（有检出记录即注入，主检出仓无记录不注入；tasks 11.2 真机首跑
+//    修订：联接成功但岛仓 coverage 不达阈值时 ④ 段同样必拦）并在提交说明追加留痕行；
 // ⑤ 逐仓结果随 CommitExecution.repos 返回（组合入口 router-pr.ts 据此 push + createPr；幂等跳过的仓
 //    同样返回——push 幂等，PR 已提时由 existingPrs / already-exists 识别复用）。
 // 仓级细节（断言 / 幂等判据 / SKIP_TESTS 注入）在 router-commit-repo.ts（shepherd 行数阈值拆出）。
@@ -81,7 +82,7 @@ export async function executeCommitPlan(
 		readonly timeoutMs?: number;
 		/** worktree 总根（workbench/ 前缀断言作用域；缺省 WORKTREE_ROOT，测试注入临时目录）。 */
 		readonly worktreeRoot?: string;
-		/** 检出记录（SKIP_TESTS 注入判定：nodeModulesLinked === false 的仓注入；按 toplevel 匹配）。 */
+		/** 检出记录（worktree 提交一律注入 SKIP_TESTS 的判定：有检出记录即注入；按 toplevel 匹配，主检出仓无记录不注入）。 */
 		readonly worktrees?: readonly WorktreeRecord[];
 		/** git 执行面（缺省 defaultGit；测试注入 spy 断言幂等跳过时 add / commit 未被调用）。 */
 		readonly runGit?: WorktreeGitRunner;
