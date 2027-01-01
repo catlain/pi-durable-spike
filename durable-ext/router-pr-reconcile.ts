@@ -19,7 +19,7 @@ import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
 import { registerLedgerEntry, reconcileGitRun, viewPr, type PrViewPayload } from "./router-pr-seams.ts";
 import { GH_TIMEOUT_MS } from "./router-pr-types.ts";
-import { rejectClosedPrToOwner, writeBackClosedDispatch } from "./router-pr-reset.ts";
+import { rejectClosedPrToOwner, resetDispatchFromAwaitingMerge } from "./router-pr-reset.ts";
 import { maybeCloseMergedDispatch } from "./router-close-merged.ts";
 import { describeError, WORKTREE_TIMEOUT_MS } from "./worktree-git.ts";
 
@@ -103,7 +103,7 @@ async function reconcileOneDispatch(
 		// awaiting_merge）；commit 内按 status 复核，打回覆盖本轮 merged 写回（顺序在先的登记不回滚——
 		// 台账 append-only 的防御动作，与 PR 后续存亡无关）
 		await rejectClosedPrToOwner(runtime, round, file, record, ctx);
-		await writeBackClosedDispatch(runtime, round, file, ctx);
+		await resetDispatchFromAwaitingMerge(runtime, round, file, ctx);
 		return;
 	}
 	if (merged.length === 0) return;

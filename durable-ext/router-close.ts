@@ -1,7 +1,9 @@
-// 分派收口时核销挂账条目（change durable-router-owner-worker 批 O；批 R1 任务 6.10 改造，design D15 ④）。
-// 背景：done 回报曾是程序直接收口；批 R1 起 done 是请示（kind: "done"，awaiting_gate），router 检查产物
-// approve 并附提交计划，程序执行提交成功后才收口——本文件保留批 O 的核销逻辑，作为 approve 后的收口
-// 实现体（router-done-gate.ts 调用）。收口 = 分派置 closed + 核销对应挂账条目 + closeNote 留痕。
+// 分派收口时的挂账条目核销与状态补翻（change durable-router-owner-worker 批 O；批 R1 任务 6.10 改造，design D15 ④）。
+// 背景：done 回报曾是程序直接收口；批 D §3.4 起 approve 走 PR 门禁（提交 → push → 提 PR → awaiting_merge），
+// 收口（分派置 closed + 核销条目）移到 PR 合并后由 router-close-merged.ts 的 maybeCloseMergedDispatch 统一
+// 执行——原 approve 后收口实现体 closeApprovedDispatch 已删（批 K 任务 10.2 ①：批 D 后零调用）。
+// 本文件保留批 O 的条目核销逻辑（closeDispatchedEntry / describeCloseOutcomes，合并后收口复用）与
+// 条目状态补翻接线（readEntryStatus / flipEntryToInProgress / reconcileDispatchRecords / flipAndRecord）。
 // 口径：
 // - 层级：条目在项目层 / 全局层按存在性判定（与任务书 backlogEntryPaths 同源；两层同名的极端情形两层都核销；
 //   两层都不存在时两层各试一次，把「未找到」如实留痕）；
@@ -17,7 +19,7 @@ import type { Context } from "@earendil-works/chord/context";
 // 条目状态形状（三态）本地定义，避免从 pi-backlog .ts 源引类型拽进上游宿主包依赖（TS2307）。
 import { executeClose, executeEdit, readEntries, resolveBacklogDir } from "./backlog-engine.js";
 import type { LoopRuntime } from "./router-dispatch.ts";
-import { DEFAULT_ROUTER_CWD, RouterDoc } from "./router-doc.ts";
+import { RouterDoc } from "./router-doc.ts";
 import type { PiResult } from "./shared.ts";
 
 /** pi-backlog 条目状态三态（pi-backlog/lib/types.ts EntryStatus 的本地镜像，随引擎同步）。 */
@@ -139,42 +141,6 @@ export async function flipAndRecord(runtime: LoopRuntime, cwd: string, files: re
 				const record = d.dispatches[file];
 				if (record !== undefined) record.flipNote = note;
 			}
-			return undefined;
-		},
-		ctx,
-	);
-}
-
-/**
- * 收口实现体（批 R1 任务 6.10，design D15 ④；router-done-gate.ts 在提交成功后调用）：指定条目的分派置
- * closed + 核销对应挂账条目 + closeNote 留痕（commit.ruling 留痕由调用方在同一 commit 内一并写入时，
- * 可传 extra 写入器）。前置状态复核（awaiting_gate && reportSeq === seq）：重放 / 竞态下不收口已变化的分派。
- * 确定性、无模型调用；接线缺失（doc.enabled 缺省 false）时同样执行。
- */
-export async function closeApprovedDispatch(
-	runtime: LoopRuntime,
-	file: string,
-	seq: number,
-	ctx: Context,
-	extra?: (record: import("./dispatch-record.ts").DispatchRecord) => void,
-): Promise<void> {
-	const before = await runtime.snapshot(RouterDoc, ctx);
-	const record = before?.dispatches[file];
-	if (record === undefined || record.status !== "awaiting_gate" || record.reportSeq !== seq) return;
-	const cwd = before?.cwd ?? DEFAULT_ROUTER_CWD;
-	const outcomes = closeDispatchedEntry(cwd, file);
-	const failed = outcomes.filter((outcome) => !outcome.ok);
-	if (failed.length > 0) {
-		runtime.report(new Error(`条目 ${file} 核销未成功（分派仍收口）：${describeCloseOutcomes(failed)}`));
-	}
-	await runtime.commit(
-		async (tx) => {
-			const d = await tx.doc(RouterDoc);
-			const current = d.dispatches[file];
-			if (current === undefined || current.status !== "awaiting_gate" || current.reportSeq !== seq) return undefined;
-			current.status = "closed";
-			current.closeNote = describeCloseOutcomes(outcomes);
-			extra?.(current);
 			return undefined;
 		},
 		ctx,

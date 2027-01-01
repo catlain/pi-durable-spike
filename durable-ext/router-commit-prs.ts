@@ -9,12 +9,13 @@
 // PR 层 = existingPrs 同仓同分支 open 复用 URL 跳过 create + create 报 already exists 解析复用（router-pr.ts）。
 // 安全隔离（任务书硬约束）：git push 只对临时 bare 远端（测试注入）；gh 一律假实现（测试注入）——禁止真实
 // push 与真实 gh；本模块缺省面只在生产路径使用。
-import { basename, resolve } from "node:path";
 import type { PrRecord, WorktreeRecord } from "./dispatch-record.ts";
+import { dispatchIdOf } from "./dispatch-worktree.ts";
 import { executeCommitPlan } from "./router-commit.ts";
 import type { CommitPlanInput } from "./router-commit.ts";
 import { pushAndCreatePrs } from "./router-pr.ts";
 import type { PrBodyContext, PrOutcome, PrTarget, PushAndCreatePrsOptions } from "./router-pr-types.ts";
+import { repoSlug } from "./paths.ts";
 import { samePath } from "./worktree-git.ts";
 
 /** executeCommitAndPrs 的入参（plan 与 PR 正文语境、检出记录、已落盘 PR——前次重试的幂等锚点）。 */
@@ -63,12 +64,15 @@ export async function executeCommitAndPrs(
 	if (!execution.ok || execution.repos === undefined) {
 		return { ok: false, text: execution.text, prs: [] };
 	}
-	// 提交结果 → PR 目标：检出记录按 toplevel 匹配（PrRecord.repoRoot = 主检出侧仓根；slug = 主检出仓根目录名，
-	// 外层仓 = agent / 岛仓 = 岛名；主检出仓无记录 → repoRoot = toplevel 自身）；push 与 gh 在 toplevel 执行
+	// 提交结果 → PR 目标：检出记录按 toplevel 匹配（PrRecord.repoRoot = 主检出侧仓根）；slug 取仓短名约定
+	// 单源 repoSlug（批 K 任务 10.2 ① / 10.3 ①，design D2：外层仓 = agent / 岛仓 = 岛名；dispatchId 从条目名
+	// 派生，与建检出同口径）——第二参传检出路径 repo.repoRoot（execution.repos[] 的 toplevel，与 wtPath 同值）：
+	// repoSlug 第一分支比较 dispatchWorktreeRoot(dispatchId)，只有检出路径命中外层仓分支（传主检出侧仓根
+	// 则永不命中、slug 退化为目录名）；主检出仓无记录 → repoRoot = toplevel 自身）；push 与 gh 在 toplevel 执行
 	const targets: PrTarget[] = execution.repos.map((repo) => {
 		const record = input.worktrees?.find((entry) => samePath(entry.path, repo.repoRoot));
 		const repoRoot = record?.repoRoot ?? repo.repoRoot;
-		return { wtPath: repo.repoRoot, repoRoot, branch: repo.branch, slug: basename(resolve(repoRoot)) };
+		return { wtPath: repo.repoRoot, repoRoot, branch: repo.branch, slug: repoSlug(dispatchIdOf(input.body.entryName), repo.repoRoot) };
 	});
 	const prResult = await pushAndCreatePrs(targets, input.body, options, input.existingPrs);
 	return {

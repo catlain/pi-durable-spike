@@ -43,6 +43,13 @@ export function dispatchClusterRoot(dispatchId: string): string {
 export const OUTER_REPO_SLUG = "agent";
 
 /**
+ * workbench HTTP 端点单源（批 K 任务 10.2 ③，smell W7 清偿）：端口数值与 origin 字符串都在这里，
+ * workbench.ts 的 listen 与 router-pr-body.ts 的 PR 正文 curl 提示共用；改端口只动本文件。
+ */
+export const WORKBENCH_HTTP_PORT = 4173;
+export const WORKBENCH_HTTP_ORIGIN = `http://127.0.0.1:${WORKBENCH_HTTP_PORT}`;
+
+/**
  * bootstrap manifest 单源位置（批 B 实证：文件在簇根 scripts/bootstrap/ 下——簇级共享资产由外层仓白名单
  * 跟踪在 git/github.com/catlain/scripts/，~/.pi/agent 主检出根下无 scripts/bootstrap/）。
  * 岛名清单（design D3 字面命中面）与 protectedBranch（约束 6 回退面）都读它。

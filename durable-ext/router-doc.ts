@@ -41,6 +41,15 @@ export const ROUTER_PERIOD_MS = 30 * 60 * 1000;
  */
 export const MAX_ACTIVE_DISPATCHES = 2;
 
+/**
+ * 活跃分派数（批 K 任务 10.2 ②，smell W2 清偿：计数表达式字面重复 3 处收敛单源）：非 closed 即活跃
+ * （`dispatched` / `awaiting_gate` / `needs_user` / `awaiting_merge` 都占名额，`closed` 释放；口径演进史见
+ * MAX_ACTIVE_DISPATCHES 注释）。纯函数，commit 内权威计数与 commit 前预演 / 回显文案共用同一实现。
+ */
+export function activeDispatchCount(dispatches: Readonly<Record<string, DispatchRecord>>): number {
+	return Object.values(dispatches).filter((record) => record.status !== "closed").length;
+}
+
 /** 扫描事实源根目录（catlain 簇根）：从本模块位置推导——router-doc.ts 位于 durable-ext/，
  * 每个 ".." 从文件所在目录上跳一级：durable-ext/ → pi-durable-spike/ → 簇根。 */
 export const DEFAULT_ROUTER_CWD = fileURLToPath(new URL("../..", import.meta.url));

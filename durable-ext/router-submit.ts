@@ -11,7 +11,7 @@
 //   dispatch 建 owner 时显式 remove；网页新建会话 configure 处也 remove）。
 import { arr, obj, opt, int, str, type Schema } from "@earendil-works/pi-schema";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
-import { MAX_ACTIVE_DISPATCHES, RouterDoc, DEFAULT_ROUTER_CWD } from "./router-doc.ts";
+import { activeDispatchCount, MAX_ACTIVE_DISPATCHES, RouterDoc, DEFAULT_ROUTER_CWD } from "./router-doc.ts";
 import { validateRuling } from "./gate-contract.ts";
 import { collectInProgressFiles, collectScanFiles } from "./scan-input.ts";
 import { validateScanSubmission } from "./scan-contract.ts";
@@ -90,7 +90,7 @@ export const submitScanResult = defineTool<
 			};
 		}
 		const needsCount = verdict.value.classifications.filter((item) => item.category === "needs_dispatch").length;
-		const activeDispatches = Object.values(doc?.dispatches ?? {}).filter((record) => record.status !== "closed").length;
+		const activeDispatches = activeDispatchCount(doc?.dispatches ?? {});
 		const freeSlots = Math.max(MAX_ACTIVE_DISPATCHES - activeDispatches, 0);
 		return {
 			output: [

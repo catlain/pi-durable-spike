@@ -10,6 +10,7 @@ import { basename, join } from "node:path";
 import type { ReportSink } from "./dispatch-brief.ts";
 import type { DispatchRecord, WorktreeRecord } from "./dispatch-record.ts";
 import { dispatchClusterRoot, WORKBENCH_MANIFEST_PATH } from "./paths.ts";
+import { activeDispatchCount } from "./router-doc.ts";
 import { createDispatchWorktrees } from "./router-worktree.ts";
 import type { ToDispatchEntry } from "./scan-contract.ts";
 import { backlogEntryPaths } from "./scan-input.ts";
@@ -66,7 +67,7 @@ export async function prepareDispatchWorktrees(
 	cwd: string,
 	report: ReportSink,
 ): Promise<Map<string, CreateWorktreesResult>> {
-	const active = Object.values(dispatches).filter((record) => record.status !== "closed").length;
+	const active = activeDispatchCount(dispatches);
 	const slots = maxActive - active;
 	const results = new Map<string, CreateWorktreesResult>();
 	if (slots <= 0) return results;

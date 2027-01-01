@@ -50,14 +50,10 @@ export type CommitExecution = {
 	readonly repos?: readonly RepoCommitOutcome[];
 };
 
-/** 允许根缺省（任务 3.1，design D5）：主仓 ~/.pi/agent + worktree 总根 ~/.pi/agent.worktrees。 */
+/** 允许根缺省（任务 3.1，design D5）：主仓 ~/.pi/agent + worktree 总根 ~/.pi/agent.worktrees。
+ * done 链 / stage 链共用（批 K 任务 10.1：done 链不再传 allowRoot，单数入口 defaultAllowRoot 已删）。 */
 export function defaultAllowRoots(): readonly string[] {
 	return [resolve(MAIN_REPO_ROOT), resolve(WORKTREE_ROOT)];
-}
-
-/** 允许根单根（主仓 ~/.pi/agent；既有导出保留——旧口径「缺省允许根」的入口）。 */
-export function defaultAllowRoot(): string {
-	return resolve(MAIN_REPO_ROOT);
 }
 
 /**

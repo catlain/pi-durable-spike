@@ -1,6 +1,7 @@
 // PR 对账提前唤醒的 HTTP 端点（change durable-router-pr-gate 批 E §4.4，design D7；实现放本独立模块——
 // workbench.ts 已到 shepherd 200 行阈值，只留一行路由分发，照 handleQuestionRequest 的接线形态）。
-// POST /api/pr-check：审查会话在 GitHub 合并 PR 后 `curl -X POST http://127.0.0.1:4173/api/pr-check`——
+// POST /api/pr-check：审查会话在 GitHub 合并 PR 后 `curl -X POST ${WORKBENCH_HTTP_ORIGIN}/api/pr-check`（端点
+// 单源 paths.ts WORKBENCH_HTTP_ORIGIN，批 K 任务 10.2 ③）——
 // 投 `harness.signal(routerTaskId, PrCheck, prCheckKey(doc.round), { note }, ctx)` 提前唤醒 sleeping 的
 // router 常驻任务，按 SignalResult 五分支回显（delivered / duplicate 幂等 / closed / invalid / not_found，
 // 形态同 question-http.ts 先例）。前置校验（先验 doc 再 signal，不静默成功）：

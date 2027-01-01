@@ -18,12 +18,12 @@ import { reportCliAvailability } from "./durable-ext/cli-check.ts";
 import { reportEngineStaleness } from "./durable-ext/engine-staleness.ts";
 import { createWorkbenchRegistry } from "./durable-ext/workbench-registry.ts";
 import { listAllConversations } from "./durable-ext/conversation-list.ts";
-import { CLUSTER_ROOT } from "./durable-ext/paths.ts";
+import { CLUSTER_ROOT, WORKBENCH_HTTP_PORT } from "./durable-ext/paths.ts";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 const context = BACKGROUND_CONTEXT;
-const PORT = 4173;
+const PORT = WORKBENCH_HTTP_PORT; // 端口单源 paths.ts（批 K 任务 10.2 ③，smell W7：与 PR 正文 curl 提示共用）
 const DB = join(homedir(), ".pi", "durable", "workbench.sqlite");
 const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" };
 

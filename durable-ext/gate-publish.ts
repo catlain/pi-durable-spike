@@ -33,8 +33,9 @@ export function setDispatchPublisher(next: DispatchPublisher | undefined): void 
 	publisher = next ?? realPublisher;
 }
 
-/** PrOutcome → PrRecord 落盘形态（phase / state 同构透传；strict JSON：number 缺省不写）。 */
-export function prRecordsOf(outcomes: readonly PrOutcome[]) {
+/** PrOutcome → PrRecord 落盘形态（phase / state 同构透传；strict JSON：number 缺省不写）。批 K 任务 10.2 ①
+ * 去 export 降模块私有（仅 publishAndMarkAwaitingMerge 同模块消费，无外部调用点）。 */
+function prRecordsOf(outcomes: readonly PrOutcome[]) {
 	return outcomes.map((pr) => ({
 		repo: pr.repo,
 		repoRoot: pr.repoRoot,

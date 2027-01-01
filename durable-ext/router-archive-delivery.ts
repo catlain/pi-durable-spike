@@ -3,7 +3,7 @@
 // 同批 E router-pr-reset.ts 的拆分先例）。
 // - archiveRejectToOwner：reject 打回（M1 形态，design D9 补段）——requestId `router:archive-rejected:<file>:<seq>:<round>`
 //   独立键（沿用批 D 删版口径：verify 的告知已占用 `router:ruling:<file>:<seq>`，同键二次投递会被会话级
-//   requestId 去重吞掉）；理由投回 owner + 复用 writeBackClosedDispatch 写回：note 留痕旧 prs[]（含已
+//   requestId 去重吞掉）；理由投回 owner + 复用 resetDispatchFromAwaitingMerge 写回：note 留痕旧 prs[]（含已
 //   merged 的 work 记录）与理由 → 清 prs[] → 清 ruling → 分派回 dispatched。不打「保持 awaiting_merge 等
 //   重试」：owner 在 awaiting_merge 拒收请示，且 owner 补正产物（如 Design Note 足迹）不在归档 commit
 //   里（close.py 只 commit change 目录移动 + spec sync），留在 worktree 会在归档 PR 合并后被清理丢失；
@@ -20,9 +20,9 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DispatchRecord, PrRecord } from "./dispatch-record.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
-import { writeBackClosedDispatch } from "./router-pr-reset.ts";
+import { resetDispatchFromAwaitingMerge } from "./router-pr-reset.ts";
 
-/** 归档裁决 reject 的打回（M1 形态）：理由投回 owner + 同一 commit 经 writeBackClosedDispatch 打回重置
+/** 归档裁决 reject 的打回（M1 形态）：理由投回 owner + 同一 commit 经 resetDispatchFromAwaitingMerge 打回重置
  * （note 留痕旧 prs[] 与理由 → 清 prs[] / ruling → 分派回 dispatched）。 */
 export async function archiveRejectToOwner(
 	runtime: LoopRuntime,
@@ -48,7 +48,7 @@ export async function archiveRejectToOwner(
 			ctx,
 		);
 	}
-	await writeBackClosedDispatch(runtime, round, file, ctx, reason);
+	await resetDispatchFromAwaitingMerge(runtime, round, file, ctx, reason);
 }
 
 /** 归档产物推送失败：失败全文投回 router（同 reroute 形态）+ 同一 commit 清空 ruling + note 留痕；

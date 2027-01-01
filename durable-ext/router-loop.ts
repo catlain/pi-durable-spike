@@ -18,6 +18,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineTask, type EntryId } from "@earendil-works/pi-durable";
 import {
+	activeDispatchCount,
 	DEFAULT_ROUTER_CWD,
 	MAX_ACTIVE_DISPATCHES,
 	ROUTER_PERIOD_MS,
@@ -84,9 +85,8 @@ export const RouterLoop = defineTask<null, RouterLoopState, null>({
 			}
 			// 一轮扫描输入组装（任务 3.2 + 3.3 / 3.9 输出契约）：两级 backlog open 条目 + 活跃 change 清单 +
 			// 剩余派单名额（design D11：契约须告知剩余名额）
-			const activeDispatches = Object.values(doc.dispatches ?? {}).filter(
-				(record) => record.status !== "closed",
-			).length;
+			// 活跃分派数：计数单源 activeDispatchCount（批 K 任务 10.2 ② / 10.3 ③）
+			const activeDispatches = activeDispatchCount(doc.dispatches ?? {});
 			const input = assembleScanInput({
 				cwd: doc.cwd ?? DEFAULT_ROUTER_CWD,
 				freeSlots: MAX_ACTIVE_DISPATCHES - activeDispatches,

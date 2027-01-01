@@ -22,7 +22,7 @@ import { dispatchOwnerCwd, prepareDispatchWorktrees } from "./dispatch-worktree.
 import { OWNER_INSTRUCTIONS } from "./owner-instructions.ts";
 import { flipAndRecord, reconcileDispatchRecords } from "./router-close.ts";
 import type { RouterLoopState } from "./router-doc.ts";
-import { DEFAULT_ROUTER_CWD, MAX_ACTIVE_DISPATCHES, RouterDoc } from "./router-doc.ts";
+import { activeDispatchCount, DEFAULT_ROUTER_CWD, MAX_ACTIVE_DISPATCHES, RouterDoc } from "./router-doc.ts";
 import { RouterScanSubmitExtension } from "./router-submit.ts";
 import { collectInProgressFiles } from "./scan-input.ts";
 import type { TriageRoute } from "./scan-contract.ts";
@@ -96,8 +96,8 @@ export async function runDispatchPhase(
 				round,
 			};
 		}
-		// ② 派单：同一 commit 内读完 d 后先数非 closed 记录得剩余名额（design D11），新建一条名额减一。
-		let slots = MAX_ACTIVE_DISPATCHES - Object.values(d.dispatches).filter((record) => record.status !== "closed").length;
+		// ② 派单：同一 commit 内读完 d 后先数非 closed 记录得剩余名额（design D11；计数单源 activeDispatchCount，批 K 任务 10.2 ②），新建一条名额减一。
+		let slots = MAX_ACTIVE_DISPATCHES - activeDispatchCount(d.dispatches);
 		for (const candidate of candidates) {
 			const file = candidate.file;
 			const item = submissionItems.find((entry) => entry.file === file && entry.category === "needs_dispatch");

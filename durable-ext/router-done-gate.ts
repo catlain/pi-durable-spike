@@ -1,7 +1,9 @@
 // done 完成检查的裁决、提交与 PR（change durable-router-owner-worker 批 R1 任务 6.10，design D15 ④⑤；
 // 批 T 任务 6.20 改造，design D17：完成检查结论经 submit_ruling 提交、本相位经 rulingFromDoc 只读 doc；
 // durable-router-pr-gate 批 D §3.4，design D5 / D6：approve 改走 PR 门禁——提交（经守卫）→ push 工作分支
-// → 提 PR → 分派置 awaiting_merge，不再 closeApprovedDispatch 收口核销；合并后收口归对账（批 F §5））。
+// → 提 PR → 分派置 awaiting_merge，不再 closeApprovedDispatch 收口核销；合并后收口归对账（批 F §5））；
+// 批 K 任务 10.1（verify Round 1 重做）：不再传 allowRoot——回落 defaultAllowRoots() 双根（主仓 +
+// worktree 总根），与 stage 链同源；allowRootOf 单根推导（上跳两级实得 ~/.pi/agent/git）已删。
 // owner 回报 done = kind: "done" 的请示（awaiting_gate，owner-report.ts 写侧）；本文件在 gate 相位对这类
 // 请示向 router 会话提交完成检查请求（router 核对产物：看 diff / 跑验证 / 必要时派 pv-reviewer 单册）：
 // - reject：理由投回 owner（补正后再次回报 done）、分派保持 awaiting_gate；
@@ -14,21 +16,12 @@
 // 成功路径 publisher 先执行后 commit（commit 前崩溃重放，提交层与 PR 层幂等，批 C 口径）。
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { resolve } from "node:path";
 import { rulingInput } from "./gate-input.ts";
 import { commitAndPrsInputOf, publishAndMarkAwaitingMerge, rerouteCommitFailure } from "./gate-publish.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
 import { RouterDoc } from "./router-doc.ts";
 import type { DispatchRecord } from "./dispatch-record.ts";
 import { applyAskUserRuling, markAttempted, reportMissingRuling, requestRuling, rulingFromDoc } from "./router-gate-resolve.ts";
-
-/**
- * 允许根：扫描根（doc.cwd，缺省簇根）上跳两级——生产环境 = ~/.pi/agent（覆盖外层仓与各岛仓）；
- * 不用 homedir() 推导：测试的 vi.mock("node:os") 重定向 homedir 会连带改变允许根，破坏提交测试隔离。
- */
-function allowRootOf(cwd: string): string {
-	return resolve(cwd, "..", "..");
-}
 
 /**
  * 单条 done 请示的完成检查流程（router-gate.ts 相位编排逐条调用）：
@@ -41,7 +34,6 @@ export async function resolveDoneGate(
 	file: string,
 	record: DispatchRecord,
 	conversationId: ConversationId,
-	cwd: string,
 	ctx: Context,
 ): Promise<void> {
 	const seq = record.reportSeq;
@@ -115,7 +107,7 @@ export async function resolveDoneGate(
 		round,
 		commitAndPrsInputOf(record, file, ruling.commit),
 		ctx,
-		{ allowRoot: allowRootOf(cwd) },
+		// 不传 options（批 K 任务 10.1）：allowRoot 缺省回落 defaultAllowRoots() 双根，与 stage 链同源
 	);
 	if (!result.ok) {
 		await rerouteCommitFailure(runtime, round, file, seq, conversationId, "完成检查", ruling.commit, result.text, ctx);

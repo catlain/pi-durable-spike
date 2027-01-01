@@ -9,7 +9,7 @@
 // 隔离纪律（任务书硬约束）：临时 bare 远端（file 路径）+ 假 gh（worktree-testkit 单源夹具）；不碰真实远端 /
 // 真实 gh / 真实 ~/.pi/agent.worktrees。
 import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { executeCommitAndPrs } from "../durable-ext/router-commit-prs";
 import { fakeGh, makePrTargets, type GhCall } from "./support/worktree-testkit";
@@ -43,10 +43,12 @@ describe("executeCommitAndPrs（组合入口，批 D 调用边界）", () => {
 			},
 		);
 		expect(result.ok).toBe(true);
-		// prs 可直接写 DispatchRecord.prs[]：repoRoot 取检出记录的主检出侧仓根（非 toplevel）
+		// prs 可直接写 DispatchRecord.prs[]：repoRoot 取检出记录的主检出侧仓根（非 toplevel）；slug 取
+		// 检出路径 basename（批 K 任务 10.3 ①：slug 第二参改传检出路径 toplevel——夹具临时目录不在真实
+		// WORKTREE_ROOT 下，第一分支（dispatchWorktreeRoot 相等）不命中，落 basename 分支）
 		expect(result.prs).toHaveLength(1);
 		expect(result.prs[0]).toMatchObject({
-			repo: "agent-home",
+			repo: basename(targets[0]!.wtPath),
 			repoRoot: fixture.mainRepoRoot,
 			branch: "workbench/d1-agent",
 			phase: "work",

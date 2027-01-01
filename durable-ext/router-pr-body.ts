@@ -2,8 +2,10 @@
 // router-pr.ts，shepherd 行数阈值拆出）。
 // 口径：标题 = 提交说明首行（gh pr create --title）；正文（UTF-8 中文）含条目名 / 分诊 route /
 // change 名（如有）/ 提交说明全文 / 同条目兄弟 PR 链接（互引回填阶段传入全部链接，创建阶段为空）/
-// 合并后 curl 提前唤醒提示（POST http://127.0.0.1:4173/api/pr-check——workbench 端点；给审查会话的
-// 操作提示，不是催审，design D8）。
+// 合并后 curl 提前唤醒提示（POST {WORKBENCH_HTTP_ORIGIN}/api/pr-check——workbench 端点，端点单源
+// paths.ts 批 K 任务 10.2 ③；给审查会话的操作提示，不是催审，design D8）。
+
+import { WORKBENCH_HTTP_ORIGIN } from "./paths.ts";
 
 /** 提交说明首行（PR 标题；空 message 返回空串）。 */
 export function firstLineOf(message: string): string {
@@ -46,7 +48,7 @@ export function buildPrBody(input: PrBodyInput): string {
 	}
 	lines.push(
 		"",
-		"> 合并后请执行 `curl -X POST http://127.0.0.1:4173/api/pr-check` 提前唤醒对账（否则最长 30 分钟后自动对账）。",
+		`> 合并后请执行 \`curl -X POST ${WORKBENCH_HTTP_ORIGIN}/api/pr-check\` 提前唤醒对账（否则最长 30 分钟后自动对账）。`,
 		"",
 	);
 	return lines.join("\n");

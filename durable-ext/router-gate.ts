@@ -13,11 +13,11 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DispatchRecord } from "./dispatch-record.ts";
-import { reconcilePrStates } from "./router-pr-reconcile.ts";
-import { retryWorktreeCleanup } from "./router-pr-reset.ts";
 import { realignRouterCwd } from "./router-cwd.ts";
 import type { LoopRuntime } from "./router-dispatch.ts";
-import { DEFAULT_ROUTER_CWD, RouterDoc } from "./router-doc.ts";
+import { RouterDoc } from "./router-doc.ts";
+import { reconcilePrStates } from "./router-pr-reconcile.ts";
+import { retryWorktreeCleanup } from "./router-pr-reset.ts";
 import { reconcileQuestions } from "./router-relay.ts";
 import { resolveDoneGate } from "./router-done-gate.ts";
 import { resolveStageGate } from "./router-gate-resolve.ts";
@@ -34,7 +34,6 @@ export async function runGatePhase(runtime: LoopRuntime, round: number, ctx: Con
 	const doc = await runtime.snapshot(RouterDoc, ctx);
 	const conversationId = doc?.routerConversationId;
 	if (doc?.enabled !== true || conversationId === undefined) return;
-	const cwd = doc.cwd ?? DEFAULT_ROUTER_CWD;
 	// ⓪ 崩溃兑底（批 D §3.6，design D4）：上一轮阶段命令 run 后崩溃可能把 router cwd 遗留在检出根——
 	// gate 相位开头无条件校回扫描根（幂等 configure，configure 即写不读旧值）
 	await realignRouterCwd(runtime, conversationId, ctx);
@@ -52,11 +51,11 @@ export async function runGatePhase(runtime: LoopRuntime, round: number, ctx: Con
 		.map(([file, record]) => ({ file, record }))
 		.sort((a, b) => Number(b.record.gate?.kind === "done") - Number(a.record.gate?.kind === "done"));
 	for (const { file, record } of pending) {
-		await resolveDispatch(runtime, round, file, record, conversationId, cwd, ctx);
+		await resolveDispatch(runtime, round, file, record, conversationId, ctx);
 	}
 }
 
-/** 单条请示分发：done 走完成检查（提交 + 收口）；stage_done(propose/apply) 走阶段命令（批 R2 任务 6.11，
+/** 单条请示分发：done 走完成检查（提交 + PR 门禁，批 K 任务 10.1 起不传 cwd）；stage_done(propose/apply) 走阶段命令（批 R2 任务 6.11，
  *  design D15 ②③）；其余（stage_done 其他值 / blocked / needs_user）走通用裁决。 */
 async function resolveDispatch(
 	runtime: LoopRuntime,
@@ -64,11 +63,10 @@ async function resolveDispatch(
 	file: string,
 	record: DispatchRecord,
 	conversationId: ConversationId,
-	cwd: string,
 	ctx: Context,
 ): Promise<void> {
 	if (record.gate?.kind === "done") {
-		await resolveDoneGate(runtime, round, file, record, conversationId, cwd, ctx);
+		await resolveDoneGate(runtime, round, file, record, conversationId, ctx);
 	} else if (record.gate?.kind === "stage_done" && (record.gate.stage === "propose" || record.gate.stage === "apply")) {
 		await resolveStageCommandGate(runtime, round, file, record, conversationId, ctx);
 	} else {
