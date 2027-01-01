@@ -60,6 +60,19 @@ export type WorktreeRecord = {
 	nodeModulesLinked?: boolean;
 	/** junction 建失败的原因留痕（nodeModulesLinked === false 时写；联接成功 / 不适用时不写）。 */
 	junctionNote?: string;
+	/**
+	 * 簇根 `_sdk-link`（检出簇根 → 宿主全局 SDK 的 junction）是否已建（change worktree-cluster-sdk-link 任务 1.2，
+	 * design D3）：true = 已建 / 幂等复用，false = 目标不可得或建链失败；不适用（该检出不涉及簇根的 record，
+	 * 如岛仓）→ 键不写（strict JSON 下无值不写键）。
+	 * **字段名固定，不复用 `nodeModulesLinked` / `junctionNote`**——那两字段语义已绑定 node_modules junction，
+	 * 混用会让读方把 `_sdk-link` 建失败误当 `node_modules` 没建。
+	 * **本字段无程序侧消费方**（`router-commit-repo.ts` 的 `injectSkip = input.record !== undefined` 与
+	 * `nodeModulesLinked` 无关；`nodeModulesLinked === false` 仅影响 note 文案）——仅供人 / router
+	 * 读 `DispatchRecord.worktrees[]` 查（记录面非控制面；design D3）。
+	 */
+	sdkLinkLinked?: boolean;
+	/** 簇根 `_sdk-link` 未建成的原因留痕（sdkLinkLinked === false 时写；建成功 / 不适用时不写）。 */
+	sdkLinkNote?: string;
 };
 
 /**

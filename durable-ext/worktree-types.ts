@@ -25,10 +25,13 @@ export type WorktreeGitRunner = (
 	env?: NodeJS.ProcessEnv,
 ) => Promise<{ stdout: string; stderr: string }>;
 
-/** node_modules junction 建立面（缺省 fs.symlinkSync(target, path, "junction")）。 */
+/** node_modules junction 建立面（缺省 fs.symlinkSync(target, path, "junction")）。
+ * 簇根 `_sdk-link` 的建链**复用本类型**（签名通用：target / 链接位两条路径，change worktree-cluster-sdk-link
+ * 任务 1.1；junction 的建立动作与 node_modules 完全同形）。 */
 export type SymlinkNodeModules = (target: string, path: string) => void;
 
-/** node_modules junction 断链面（缺省：rmSync 只移除联接本身）。 */
+/** node_modules junction 断链面（缺省：rmSync 只移除联接本身）。
+ * 簇根 `_sdk-link` 的断链**复用本类型**（签名通用：只收链接位一条路径）。 */
 export type UnlinkNodeModules = (path: string) => void;
 
 /** createDispatchWorktrees 的注入面（缺省值 = 真实路径与真实执行）。 */
@@ -45,7 +48,10 @@ export type CreateWorktreesOptions = {
 	readonly readManifest?: (path: string) => ManifestJson;
 	/** git 执行面（缺省真 git）。 */
 	readonly runGit?: WorktreeGitRunner;
-	/** node_modules junction 建立面（缺省 fs.symlinkSync junction）。 */
+	/** node_modules junction 建立面（缺省 fs.symlinkSync junction）。
+	 * 同时是簇根 `_sdk-link` 的建链面（change worktree-cluster-sdk-link 任务 1.1）：两者是**并列的两条联接**（各自
+	 * 的 target / 链接位 / 留痕字段不同），共用这一处注入面是因为建立动作通用——不新开 `symlinkSdkLink` 之类的
+	 * 第二个旋钮（注入面单源，测试注入一次即覆盖两者）。 */
 	readonly symlinkNodeModules?: SymlinkNodeModules;
 	/** 单个 git 命令超时（缺省 WORKTREE_TIMEOUT_MS）。 */
 	readonly gitTimeoutMs?: number;
@@ -57,7 +63,9 @@ export type RemoveWorktreesOptions = {
 	readonly mainRepoRoot?: string;
 	/** git 执行面（缺省真 git）。 */
 	readonly runGit?: WorktreeGitRunner;
-	/** node_modules junction 断链面（缺省：lstat 判 symlink 后 rmSync 断链）。 */
+	/** node_modules junction 断链面（缺省：lstat 判 symlink 后 rmSync 断链）。
+	 * 同时是簇根 `_sdk-link` 的断链面（change worktree-cluster-sdk-link 任务 1.1，与 `symlinkNodeModules` 同款
+	 * 并列复用：断链动作通用，不新开第二个旋钮）。 */
 	readonly unlinkNodeModules?: UnlinkNodeModules;
 	/** 单个 git 命令超时（缺省 WORKTREE_TIMEOUT_MS）。 */
 	readonly gitTimeoutMs?: number;

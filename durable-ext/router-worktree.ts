@@ -9,6 +9,11 @@
 // 为检出建 node_modules junction 复用主检出依赖（审查 M7：守卫 ④ vitest 段需要依赖；联接失败记留痕，
 // 提交时据此注入 SKIP_TESTS=1，批 C 消费）。任一仓 git 失败即中止（同 executeCommitPlan 口径），已建成
 // 仓如实随结果返回——重试时被复用判据跳过。
+// change worktree-cluster-sdk-link 任务 2.1–2.5：检出簇根（`<worktree 根>/workbench-<id>/git/github.com/
+// catlain/`）建 `_sdk-link` junction，复用主检出簇根 `_sdk-link` 的**既有目标**（不重新探测宿主：不跑
+// `npm root -g`，ADR-0086 把宿主探测收敛在 scripts/sdk-link.mjs；主检出那条链接是唯一事实源）；`_sdk-link`
+// 落在 `.gitignore` 的 `git/github.com/catlain/*` 整块 ignore 之下（同 node_modules 规则）——不显示 untracked、
+// 无需额外处理（design R2 已实测定论）。
 // 拆（removeDispatchWorktrees，收口 / 打回重置时调用、批 C 接线）：逐仓先断 node_modules junction
 // （审查 M7：防 `git worktree remove --force` 贯穿联接误删主检出依赖）再 `git worktree remove --force
 // <path>` + `git -C <repoRoot> branch -D <branch>`，顺序先岛仓后外层仓（design D11：岛仓检出挂在外层
@@ -35,8 +40,10 @@ import {
 import {
 	defaultSymlinkNodeModules,
 	defaultUnlinkNodeModules,
+	ensureClusterRootSdkLink,
 	linkNodeModules,
 	lstatSyncSafe,
+	unlinkSdkLink,
 } from "./worktree-junction.ts";
 import type {
 	CreateWorktreesOptions,
@@ -68,12 +75,15 @@ export async function createDispatchWorktrees(
 	const hitIslands = islands.filter((name) => entryText.includes(name));
 	// ② 仓清单：外层仓总建 + 命中岛仓（design D2 / D3；岛仓检出同构挂载在检出簇根下）
 	const outerPath = resolve(worktreeRoot, `workbench-${dispatchId}`);
+	// 检出簇根（任务 2.1）：从 outerPath 现派生——paths.ts 的 dispatchClusterRoot(dispatchId) 硬编码
+	// WORKTREE_ROOT，在注入式 worktreeRoot 下不可用（design Context）
+	const wtClusterRoot = resolve(outerPath, "git", "github.com", "catlain");
 	const repos = [
 		{ slug: OUTER_REPO_SLUG, repoRoot: resolve(mainRepoRoot), wtPath: outerPath, island: undefined },
 		...hitIslands.map((island: string) => ({
 			slug: island,
 			repoRoot: resolve(mainClusterRoot, island),
-			wtPath: resolve(outerPath, "git", "github.com", "catlain", island),
+			wtPath: resolve(wtClusterRoot, island),
 			island,
 		})),
 	];
@@ -99,6 +109,14 @@ export async function createDispatchWorktrees(
 			if (repo.island !== undefined) {
 				// 岛仓：建 node_modules junction 复用主检出依赖（审查 M7；成败落盘 WorktreeRecord，约束 4）
 				linkNodeModules(mainClusterRoot, repo.island, repo.wtPath, record, symlinkNodeModules);
+			} else {
+				// 外层仓那条 record（repo.island === undefined）承载簇根 `_sdk-link` 的落盘留痕（任务 2.5，design
+				// D5）：簇根路径是外层仓 record.path 下两级子目录，物理落点归这一条 record。目标取主检出簇根
+				// `_sdk-link` 的既有目标（任务 2.2，不探测宿主）；目标不可得 / 建链失败 / 已存在实体一律留痕不抛
+				// （任务 2.3 / 2.4，linkSdkLink 口径同 linkNodeModules）——建检出照常成功。
+				// 批 2 补正：簇根目录先落 mkdirSync(recursive) 兜底（簇根目录不必然存在 → symlink ENOENT，
+				// 详见 worktree-junction.ts 的 ensureClusterRootSdkLink）。
+				ensureClusterRootSdkLink(mainClusterRoot, wtClusterRoot, record, symlinkNodeModules);
 			}
 			built.push(record);
 		} catch (error) {
@@ -142,6 +160,20 @@ export async function removeDispatchWorktrees(
 					unlinkNodeModules(junctionPath);
 				} catch (error) {
 					lines.push(`${record.path}: 断 node_modules 联接失败（跳过该仓 remove 防误删主检出依赖）：${describeError(error)}`);
+					continue;
+				}
+			}
+			// ①-b 外层仓那一条（判据 = samePath(record.repoRoot, mainRepoRoot)，与上面 ordered 排序同一个谓词；不给
+			// record 加标记）再断检出簇根 `_sdk-link`（change worktree-cluster-sdk-link 任务 3.1 / 3.2，design D5）：
+			// 簇根 = 外层仓 record.path 下两级子目录（`<record.path>/git/github.com/catlain/`），**不是 record.path 本身**。
+			// 时机 = 断 node_modules 之后、`git worktree remove` 之前（先断防 remove --force 贯穿联接误删宿主 SDK）。
+			// unlinkSdkLink 内部已 lstat 判联接（不存在 / 非联接即无操作 → 幂等，任务 3.1「链不存在即跳过」）；
+			// 断链抛错上抛到此接住 → 留痕（文案含「失败」二字，`ok` 判据见本节末尾 lines.every）+ 跳过该仓 remove。
+			if (samePath(record.repoRoot, mainRepoRoot)) {
+				try {
+					unlinkSdkLink(join(record.path, "git", "github.com", "catlain", "_sdk-link"), unlinkNodeModules);
+				} catch (error) {
+					lines.push(`${record.path}: 断簇根 _sdk-link 联接失败（跳过该仓 remove 防误删宿主 SDK）：${describeError(error)}`);
 					continue;
 				}
 			}

@@ -10,6 +10,7 @@ import { createDispatchWorktrees } from "../durable-ext/router-worktree";
 import { defaultGit, WORKTREE_TIMEOUT_MS, type WorktreeGitRunner } from "../durable-ext/worktree-git";
 import { tempDirRegistry } from "./support/temp-dir-testkit";
 import { DISPATCH, ENTRY_HIT, git, islandWorktreePath, makeFixture, opts, outerWorktreePath } from "./support/worktree-testkit";
+import { makeSdkLinkFixture } from "./support/worktree-sdk-link-testkit";
 
 const { cleanupTempDirs } = tempDirRegistry();
 afterEach(cleanupTempDirs);
@@ -134,6 +135,55 @@ describe("createDispatchWorktrees（任务 2.1，design D2 / D3）", () => {
 		const before = existsSync(realRoot) ? readDirSafe(realRoot) : [];
 		await createDispatchWorktrees(DISPATCH, ENTRY_HIT, opts(f));
 		expect(existsSync(realRoot) ? readDirSafe(realRoot) : []).toEqual(before);
+	});
+});
+
+// change worktree-cluster-sdk-link 任务 4.2 / 4.3 / 4.4：簇根 `_sdk-link` 建链的三条工况（spec Scenario：
+// 建检出时在簇根建 `_sdk-link` / 簇根 `_sdk-link` 已存在则幂等复用 / 建簇根 `_sdk-link` 失败不阻断建检出）。
+describe("createDispatchWorktrees · 簇根 `_sdk-link`（change worktree-cluster-sdk-link §4）", () => {
+	it("建检出 → 簇根 `_sdk-link` 建成 junction、target 与主检出簇根 `_sdk-link` 相同、留痕字段为 true", async () => {
+		const f = makeSdkLinkFixture();
+		const result = await createDispatchWorktrees(DISPATCH, ENTRY_HIT, opts(f));
+		expect(result.ok).toBe(true);
+		const wtClusterRoot = join(outerWorktreePath(f), "git", "github.com", "catlain");
+		const wtSdkLink = join(wtClusterRoot, "_sdk-link");
+		// 建成 junction 且 target 与主检出簇根 `_sdk-link` 的既有目标相同（不重新探测宿主）
+		expect(lstatSync(wtSdkLink).isSymbolicLink()).toBe(true);
+		expect(readlinkSync(wtSdkLink)).toBe(readlinkSync(f.mainSdkLink));
+		expect(readlinkSync(wtSdkLink)).toBe(f.sdkTarget);
+		// 落盘留痕（外层仓那条 record）：sdkLinkLinked=true（与 node_modules 的 nodeModulesLinked 分开记）
+		expect(result.worktrees[0]).toMatchObject({ sdkLinkLinked: true });
+		expect(result.worktrees[0]?.sdkLinkNote).toBeUndefined();
+		// 岛仓那条 record 不承载簇根留痕（键不写）
+		expect(result.worktrees[1]?.sdkLinkLinked).toBeUndefined();
+	});
+
+	it("主检出簇根无 `_sdk-link` → 留痕 false + 原因、`ok=true` 不抛、其它仓照常建成", async () => {
+		const f = makeFixture(); // 标准夹具：mainClusterRoot 下无 `_sdk-link`（目标不可得，spec Scenario ③）
+		const result = await createDispatchWorktrees(DISPATCH, ENTRY_HIT, opts(f));
+		expect(result.ok).toBe(true);
+		expect(result.worktrees).toHaveLength(2);
+		expect(result.worktrees[0]).toMatchObject({ sdkLinkLinked: false });
+		expect(result.worktrees[0]?.sdkLinkNote).toContain("主检出簇根无 _sdk-link");
+		expect(existsSync(join(outerWorktreePath(f), "git", "github.com", "catlain", "_sdk-link"))).toBe(false);
+		// 其余仓（外层仓检出 + 岛仓检出）照常建成
+		expect(existsSync(outerWorktreePath(f))).toBe(true);
+		expect(existsSync(islandWorktreePath(f))).toBe(true);
+		expect(git(["rev-parse", "--abbrev-ref", "HEAD"], islandWorktreePath(f)).trim()).toBe(`workbench/${DISPATCH}-pi-backlog`);
+	});
+
+	it("簇根已有 `_sdk-link` 联接 → 幂等复用（不重复建、不抛）", async () => {
+		const f = makeSdkLinkFixture();
+		// 先建一次 → 簇根 `_sdk-link` 已建成；记下链接目标再建第二次 → 幂等（不重建、不抛）
+		const first = await createDispatchWorktrees(DISPATCH, ENTRY_HIT, opts(f));
+		expect(first.ok).toBe(true);
+		const wtSdkLink = join(outerWorktreePath(f), "git", "github.com", "catlain", "_sdk-link");
+		const targetBefore = readlinkSync(wtSdkLink);
+		const second = await createDispatchWorktrees(DISPATCH, ENTRY_HIT, opts(f));
+		expect(second.ok).toBe(true);
+		expect(second.text).not.toContain("失败");
+		expect(readlinkSync(wtSdkLink)).toBe(targetBefore);
+		expect(second.worktrees[0]).toMatchObject({ sdkLinkLinked: true });
 	});
 });
 
