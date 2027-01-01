@@ -18,6 +18,8 @@ cd web && npm run dev        # 前端 http://127.0.0.1:5173
 
 ## 依赖形态（岛仓规范）
 
-- `@earendil-works/pi-coding-agent` 是 peerDependency（宿主提供）：类型经簇根 `_sdk-link` 解析、运行时经 `../_sdk-link/dist/index.js` 动态导入（`durable-ext/pi-context.ts`），本仓 node_modules 不实体化宿主 SDK
-- fresh clone 后先跑簇级 `scripts/setup-typecheck.sh` 建 `_sdk-link`
+- `@earendil-works/pi-coding-agent` 是 peerDependency（宿主提供）：运行时由 `durable-ext/pi-context.ts` / `shepherd-engine.js` 动态 import（specifier `../../_sdk-link/dist/index.js`，即簇根 `_sdk-link`；失败则退裸包名并告警一次），本仓 node_modules 不实体化宿主 SDK
+- 类型也经同一处解析：`tsconfig.json` 的 `paths` 把 `@earendil-works/pi-coding-agent` 指到 `../_sdk-link/dist/index.d.ts`（`shepherd-engine.js` 的 `void import` 使该包进入 typecheck 范围，listFiles 中 `_sdk-link` 下 d.ts 共 126 个）——**fresh clone 不建 `_sdk-link` 就 `npm run typecheck` 会撞 TS2307**
+- fresh clone 后先跑簇级 `setup-typecheck.sh`（簇根，`bash setup-typecheck.sh`）建 `_sdk-link`（运行时与 typecheck 都需要；durable SDK 类型另来自本仓 `node_modules/@earendil-works/pi-durable`）
 - `npm install`（`.npmrc` 已设 `legacy-peer-deps=true`）
+- 验证：`npm test`（vitest）+ `npm run typecheck`（`tsc --noEmit`，根 `tsconfig.json`；vitest 走 esbuild 转译不做类型检查，两门禁互不替代）
