@@ -1,6 +1,8 @@
 // Pi Durable 扩展：pi-shepherd 规则引擎（esbuild 打包成 shepherd-engine.js）接到 beforeTool hook
 // 只搬 tool_call 规则（12 block / 6 notify / 1 rewrite）；其它 hook（tool_result / agent_end / before_provider_request / message_end）后续再移
+import { resolve } from "node:path";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
+import { CLUSTER_ROOT } from "./paths.ts";
 import {
 	StateTracker,
 	buildBuiltinContext,
@@ -12,8 +14,9 @@ import {
 	toolMatches,
 } from "./shepherd-engine.js";
 
-// 全局规则目录（pi-shepherd 仓的 rules.json + 项目级 .pi/extensions/shepherd-rules.json 由 loadRules 拼）
-export const RULES_DIR = "C:/Users/Administrator/.pi/agent/git/github.com/catlain/pi-shepherd";
+// 全局规则目录（pi-shepherd 仓的 rules.json + 项目级 .pi/extensions/shepherd-rules.json 由 loadRules 拼）；
+// 目录由簇根推导，不写死用户绝对路径
+export const RULES_DIR = resolve(CLUSTER_ROOT, "pi-shepherd");
 
 interface ToolState {
 	hasEdits: boolean;

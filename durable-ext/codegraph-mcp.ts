@@ -1,9 +1,20 @@
 // 最小 stdio MCP 客户端：只接 code-graph（JSON-RPC 换行分帧）
 // 把 MCP 的 tools/list 注册为 durable 工具（命名同 pi：mcp__code_graph__<name>）
 import { spawn, type ChildProcess } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 
-const CODE_GRAPH_BIN = "C:/Users/Administrator/.cache/code-graph/bin/code-graph-mcp-fork.exe";
+/**
+ * code-graph MCP 二进制部署位的纯派生（design D2）：`code-graph-mcp-fork.exe` 是部署在用户缓存目录的构建产物，
+ * 不在簇内，故不走 `CLUSTER_ROOT` 推导。环境变量 `CODE_GRAPH_MCP_BIN` 优先（换机器 / 自定义部署位 / 测试注入的
+ * 逃生口），未设（含空串）时回退 `~/.cache/code-graph/bin/`。零 IO、可传参，供模块常量与测试共用。
+ */
+export function resolveCodeGraphBin(env: NodeJS.ProcessEnv, home: string): string {
+	return env.CODE_GRAPH_MCP_BIN || join(home, ".cache", "code-graph", "bin", "code-graph-mcp-fork.exe");
+}
+
+export const CODE_GRAPH_BIN = resolveCodeGraphBin(process.env, homedir());
 
 export class StdioMcp {
 	private child: ChildProcess;
