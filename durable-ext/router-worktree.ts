@@ -9,6 +9,10 @@
 // 为检出建 node_modules junction 复用主检出依赖（审查 M7：守卫 ④ vitest 段需要依赖；联接失败记留痕，
 // 提交时据此注入 SKIP_TESTS=1，批 C 消费）。任一仓 git 失败即中止（同 executeCommitPlan 口径），已建成
 // 仓如实随结果返回——重试时被复用判据跳过。
+// backlog 镜像步（change dispatch-worktree-backlog-mirror，design D1 / D3 / D4）：外层仓分支在 linkSdkLink 之后、
+// **仅 !reusable（本次实际 worktree add）时**把主检出簇根 `.pi/backlog/` 实体复制到检出簇根 `.pi/backlog/`
+// （worktree-backlog-mirror.ts）——复用检出跳过（防 gate 补建入口重入抹掉 owner 未提交的条目改动）；源缺失不写键、
+// 复制失败落 backlogMirrored=false + note 并在结果 text 追加留痕行，不阻断（ok 仍为 true）。
 // 拆（removeDispatchWorktrees，收口 / 打回重置时调用、批 C 接线）：逐仓先断 node_modules junction
 // （审查 M7：防 `git worktree remove --force` 贯穿联接误删主检出依赖）再 `git worktree remove --force
 // <path>` + `git -C <repoRoot> branch -D <branch>`，顺序先岛仓后外层仓（design D11：岛仓检出挂在外层
@@ -50,6 +54,7 @@ import {
 	linkSdkLink,
 	lstatSyncSafe,
 } from "./worktree-junction.ts";
+import { defaultCopyDir, mirrorBacklog } from "./worktree-backlog-mirror.ts";
 import type {
 	CreateWorktreesOptions,
 	CreateWorktreesResult,
@@ -77,6 +82,7 @@ export async function createDispatchWorktrees(
 	const gitTimeoutMs = options.gitTimeoutMs ?? WORKTREE_TIMEOUT_MS;
 	const symlinkNodeModules = options.symlinkNodeModules ?? defaultSymlinkNodeModules;
 	const symlinkSdkLink = options.symlinkSdkLink ?? defaultSymlinkSdkLink;
+	const copyDir = options.copyDir ?? defaultCopyDir;
 	// ① manifest 岛全集 → 条目全文字面命中（design D3；manifest 单源在簇根，批 B 实证见 paths.ts）
 	const manifestPath = options.manifestPath ?? WORKBENCH_MANIFEST_PATH;
 	const islands = readIslands(options.readManifest ?? defaultReadManifest, manifestPath);
@@ -120,6 +126,8 @@ export async function createDispatchWorktrees(
 				// （任务 2.2，design D10；门禁 typecheck / 契约测试依赖）；成败落盘 sdkLinkLinked / sdkLinkNote，
 				// 失败留痕不阻断；junction 在 worktree 内，随 worktree remove 自然消解
 				linkSdkLink(mainClusterRoot, resolve(repo.wtPath, ...CLUSTER_REL_PARTS), record, symlinkSdkLink);
+				// backlog 镜像只在本次实际建检出时（design D4 触发口径；复用检出不动既有副本）
+				if (!reusable) mirrorBacklog(mainClusterRoot, resolve(repo.wtPath, ...CLUSTER_REL_PARTS), record, copyDir);
 			}
 			built.push(record);
 		} catch (error) {
@@ -131,7 +139,9 @@ export async function createDispatchWorktrees(
 			};
 		}
 	}
-	return { ok: true, text: built.map((r) => `${r.path}（${r.branch}）`).join("\n"), worktrees: built };
+	// 镜像失败留痕行（design D4）：追加在检出清单之后，不改变 ok
+	const mirrorNotes = built.filter((r) => r.backlogMirrored === false).map((r) => `backlog 镜像未完成（${r.path}）：${r.backlogMirrorNote ?? ""}`);
+	return { ok: true, text: [...built.map((r) => `${r.path}（${r.branch}）`), ...mirrorNotes].join("\n"), worktrees: built };
 }
 
 /**
