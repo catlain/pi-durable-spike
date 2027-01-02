@@ -64,6 +64,8 @@ export type RemoveWorktreesOptions = {
 	readonly runGit?: WorktreeGitRunner;
 	/** node_modules junction 断链面（缺省：lstat 判 symlink 后 rmSync 断链）。 */
 	readonly unlinkNodeModules?: UnlinkNodeModules;
+	/** fallback 检出目录删除面（缺省 rmSync recursive；测试注入假面用，不真删目录）。 */
+	readonly removeDir?: (normalizedPath: string) => void;
 	/** 单个 git 命令超时（缺省 WORKTREE_TIMEOUT_MS）。 */
 	readonly gitTimeoutMs?: number;
 };
