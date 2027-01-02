@@ -68,7 +68,10 @@ describe("executeCommitPlan · SKIP_TESTS 注入（tasks 11.2：worktree 提交�
 		expect(body).toContain("SKIP_TESTS=1");
 		expect(body).toContain("20261231-234410-e2");
 		expect(body).toContain("/opsx-verify 99.3");
-		// 主检出仓无检出记录 → 不注入（env 不带 SKIP_TESTS，提交说明不带留痕行）
+		// 主检出仓无检出记录 → 不注入（env 不带 SKIP_TESTS，提交说明不带留痕行）。
+		// change fix-router-commit-main-checkout-mapping（任务 4.8 注释）：此后本段仅因未注入 mainRepoRoot（缺省真实
+		// MAIN_REPO_ROOT ≠ 临时仓）才能过——注入后主检出路径走 D1 映射（worktrees 有 record 但检出内无产物 → 拒绝）
+		// 或直落 commitRepoGroup D2 主检出断言；生产语义由 router-commit-main-checkout-mapping.test.ts 锁定。
 		const mainFile = join(mainRepo, "main-artifact.md");
 		writeFileSync(mainFile, "主检出产物\n", "utf-8");
 		const mainCalls: { args: string[]; env?: NodeJS.ProcessEnv }[] = [];

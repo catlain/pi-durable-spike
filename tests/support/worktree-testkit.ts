@@ -130,10 +130,11 @@ export function makeCheckout(mainRepo: string, worktreeRoot: string, dispatchId:
 }
 
 /** git 执行面 spy（真执行照常，调用参数与 env 逐条记录供断言；批 C 任务 3.1 幂等 / SKIP_TESTS 用例用）。
- * 批 I 任务 8.7 补缺：timeoutMs 记录（可选字段，既有用例的调用面不变）——提交面超时透传断言用。 */
-export function spyGit(calls: { args: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number }[]): WorktreeGitRunner {
+ * 批 I 任务 8.7 补缺：timeoutMs 记录（可选字段，既有用例的调用面不变）——提交面超时透传断言用；
+ * change fix-router-commit-main-checkout-mapping 任务 4.1：cwd 记录（可选字段）——主检出路径映射后提交落检出断言用。 */
+export function spyGit(calls: { args: string[]; env?: NodeJS.ProcessEnv; timeoutMs?: number; cwd?: string }[]): WorktreeGitRunner {
 	return async (args, cwd, timeoutMs, env) => {
-		calls.push({ args: [...args], env, timeoutMs });
+		calls.push({ args: [...args], env, timeoutMs, cwd });
 		return defaultGit(args, cwd, timeoutMs, env);
 	};
 }

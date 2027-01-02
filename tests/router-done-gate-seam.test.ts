@@ -3,14 +3,14 @@
 // （setDispatchPublisher(executeCommitAndPrs)：真实 publishAndMarkAwaitingMerge + 真实 executeCommitPlan，
 // **不注入 allowRoot**——done 链不再传，走 defaultAllowRoots() 生产双根）→ worktree 形态路径
 // （dispatchClusterRoot(<id>) 派生）不被路径校验拒绝：断言 status awaiting_merge + prs[] 写回 +
-// 留痕文本不含「不在允许根」。对照用例：主检出形态路径（CLUSTER_ROOT 派生）同样通过——
-// verify Round 1 根因（allowRootOf 上跳两级实得 ~/.pi/agent/git 的单根）在两种形态下都被双根缺省取代。
+// 留痕文本不含「不在允许根」。对照用例：主检出路径 + 检出内有同路径产物 → 映射到检出提交（D1 生产语义，
+// change fix-router-commit-main-checkout-mapping 批 3 改写；原「直接落主检出 CLUSTER_ROOT」断言已被 D1/D5 禁止）。
 // 修复前必红纪律：本文件先对未修复代码实跑（allowRootOf 单根不含两形态路径 → reroute 停 awaiting_gate），
 // 红的运行命令与输出摘录见批 K 报告。
 // 隔离纪律（任务书硬约束）：git / gh 走模块级假面（vi.mock，不真跑 git / gh）；existsSync 集合精确命中
 // （validateRuling 的文件存在性探针放行纯字符串产物路径，其余路径原实现）；提交计划 files 纯字符串、
 // 不建目录；绝不触碰真实 ~/.pi/agent.worktrees、不连 4173。
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DispatchRecord, WorktreeRecord } from "../durable-ext/dispatch-record";
 import { setDispatchWorktreeBuilder } from "../durable-ext/dispatch-worktree";
@@ -173,21 +173,26 @@ describe("done 门接缝（批 K 任务 10.1：真实 publisher 链 + 生产允�
 		expect(record?.closeNote).toBeUndefined();
 	});
 
-	it("对照·主检出形态：CLUSTER_ROOT 派生路径同样通过（双根缺省的另一根）", async () => {
+	it("对照·主检出路径 + 检出内有产物 → 映射到检出提交（D1 生产语义；产物只在主检出侧的形态已被 D1 拒绝，由 router-commit-main-checkout-mapping.test.ts (b) 锁定）", async () => {
 		const artifact = join(CLUSTER_ROOT, "seam-artifact.md");
-		// 检出记录按 worktree 侧路径注入（外层仓形态）——主检出 toplevel 不命中 → repoRoot 回落 toplevel 自身
+		const checkout = dispatchClusterRoot(DISPATCH_ID);
+		// 主检出路径按 record（repoRoot = CLUSTER_ROOT → path = 检出）映射到检出内同相对路径产物（existsSync 假面放行）
+		seamArtifacts.add(join(checkout, relative(CLUSTER_ROOT, artifact)));
 		const record = await runSeamCase([artifact], [
-			{ repoRoot: CLUSTER_ROOT, path: dispatchClusterRoot(DISPATCH_ID), branch: "workbench/seam-agent" },
+			{ repoRoot: CLUSTER_ROOT, path: checkout, branch: "workbench/seam-agent" },
 		]);
 		expect(record).toMatchObject({ status: "awaiting_merge", reportSeq: 1 });
 		expect(record?.prs).toEqual([
 			expect.objectContaining({
 				repoRoot: CLUSTER_ROOT,
+				branch: "workbench/seam-agent",
 				phase: "work",
 				state: "open",
 				url: "https://github.com/catlain/agent/pull/77",
 			}),
 		]);
+		// 提交实际落检出：留痕逐仓行以 toplevel（检出根）开头（PrRecord.repoRoot 按设计仍记主检出侧仓根，router-commit-prs.ts）
+		expect(record?.commit?.result).toContain(`${checkout}:`);
 		expect(record?.commit?.result ?? "").not.toContain("不在允许根");
 	});
 });

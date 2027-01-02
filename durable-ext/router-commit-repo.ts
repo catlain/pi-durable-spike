@@ -10,11 +10,14 @@
 //   记录不注入——联接成功但岛仓 coverage 不达阈值时 ④ 段同样必拦，不注入则 commit-failed 每 30 分钟死
 //   循环；只豁免守卫钩子 ④ vitest 段，守卫 ①②③ 与台账登记不受影响）并在提交说明追加留痕行；
 // - pathspec 一律 posix 斜杠（status / cat-file 的 rev:path 口径，Windows 反斜杠路径先归一）；
+// - 主检出仓不是合法提交面（change fix-router-commit-main-checkout-mapping design D2）：repoRoot 等于主仓根
+//   （mainRepoRoot，缺省 MAIN_REPO_ROOT）或落在其下（岛仓主检出根）→ throw，与 workbench/ 前缀断言并列；
 // - 失败 throw（execFile 错误对象或断言 Error），由调用方 catch 后 describeError 全文留痕处置。
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { WorktreeRecord } from "./dispatch-record.ts";
-import { defaultGit, gitOk } from "./worktree-git.ts";
+import { MAIN_REPO_ROOT } from "./paths.ts";
+import { defaultGit, gitOk, samePath } from "./worktree-git.ts";
 import type { WorktreeGitRunner } from "./worktree-types.ts";
 
 /** 提交说明追加的留痕行（tasks 11.2，口径同 apply-log：④ 段豁免 / coverage 债条目号 / 测试门承接）。 */
@@ -44,6 +47,8 @@ export type CommitRepoGroupInput = {
 	readonly timeoutMs: number;
 	/** worktree 总根（toplevel 在其下 → workbench/ 前缀断言生效；调用方传 WORKTREE_ROOT 或注入值）。 */
 	readonly worktreeRoot: string;
+	/** 主仓根（repoRoot 等于它或落在其下 → 主检出断言 throw；缺省 MAIN_REPO_ROOT，测试注入临时目录）。 */
+	readonly mainRepoRoot?: string;
 	/** 该仓对应的检出记录（按 toplevel = record.path 匹配；有记录 → 一律注入 SKIP_TESTS，主检出仓无记录不注入）。 */
 	readonly record?: WorktreeRecord;
 	/** git 执行面（缺省 defaultGit；测试注入 spy 断言 add / commit 调用与 env 透传）。 */
@@ -56,6 +61,7 @@ export type CommitRepoGroupInput = {
  */
 export async function commitRepoGroup(input: CommitRepoGroupInput): Promise<RepoCommitOutcome> {
 	const runGit = input.runGit ?? defaultGit;
+	const mainRepoRoot = input.mainRepoRoot ?? MAIN_REPO_ROOT;
 	// 分支查询失败容忍（unborn branch：git init 后无首提交的仓，临时测试仓形态）——断言不适用、分支留空；
 	// worktree 检出必有 HEAD（建检出时已带分支），不受此影响
 	let branch = "";
@@ -63,6 +69,12 @@ export async function commitRepoGroup(input: CommitRepoGroupInput): Promise<Repo
 		branch = (await runGit(["rev-parse", "--abbrev-ref", "HEAD"], input.repoRoot, input.timeoutMs)).stdout.trim();
 	} catch {
 		branch = "";
+	}
+	// 主检出断言（design D2）：等值 + 其下（覆盖岛仓主检出根），不依赖 branch 是否取到
+	if (samePath(input.repoRoot, mainRepoRoot) || underSubtree(input.repoRoot, mainRepoRoot)) {
+		throw new Error(
+			`仓 ${input.repoRoot} 是主检出仓——主检出不是合法提交面，拒绝提交（提交只落 per-dispatch worktree 检出，design D5；请改用分派检出内的绝对路径）`,
+		);
 	}
 	if (branch !== "" && underSubtree(input.repoRoot, input.worktreeRoot) && !branch.startsWith("workbench/")) {
 		throw new Error(
@@ -111,8 +123,9 @@ export async function commitRepoGroup(input: CommitRepoGroupInput): Promise<Repo
 	};
 }
 
-/** root 是否在 subtreeRoot 之下（resolve 归一；相等不算「之下」）。 */
-function underSubtree(root: string, subtreeRoot: string): boolean {
+/** root 是否在 subtreeRoot 之下（resolve 归一；相等不算「之下」）。
+ * 导出供 router-commit.ts 主检出路径映射段复用（change fix-router-commit-main-checkout-mapping 任务 2.1：单源不复制）。 */
+export function underSubtree(root: string, subtreeRoot: string): boolean {
 	const rel = relative(resolve(subtreeRoot), resolve(root));
 	return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
