@@ -11,6 +11,7 @@ import { Harness, defineDoc, configure, LiveDoc, type ConversationId } from "@ea
 import { expandCommand } from "./durable-ext/prompt-templates.ts";
 import { handleQuestionRequest } from "./durable-ext/question-http.ts";
 import { handleAutoMergeRequest } from "./durable-ext/router-auto-merge-http.ts";
+import { handleRouterDocRequest } from "./durable-ext/router-doc-http.ts";
 import { handlePrCheckRequest } from "./durable-ext/router-pr-http.ts";
 import { ensureRouterSession } from "./durable-ext/router.ts";
 import { OwnerReportExtension } from "./durable-ext/subagent.ts";
@@ -145,6 +146,8 @@ createServer(async (req, res) => {
 		if (await handlePrCheckRequest(req, res, { harness, context })) return;
 		// autoMerge 开关：POST /api/router/auto-merge（durable-pr-review-gate 任务 5.1，design D6；一行分发）
 		if (await handleAutoMergeRequest(req, res, { harness, context })) return;
+		// RouterDoc 只读：GET /api/router/doc（fix-router-reconcile-doc-close-gaps §2，design D3；一行分发）
+		if (await handleRouterDocRequest(req, res, { harness, context })) return;
 		if (req.method === "GET" && url.pathname === "/") {
 			res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
 			return res.end(frontendHint);

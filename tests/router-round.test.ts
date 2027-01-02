@@ -4,7 +4,7 @@
 // - 「router 应答请示而非主动巡视」（design D13 ⑤，取代定时盲复核）：dispatched 的 owner 跨多轮无新输入，
 //   router 会话没有裁决 / 复核输入——router 只在 owner 给了新事实（请示）时才做判断。
 // 隔离纪律：MemoryStorage + 手动钟，绝不触碰 ~/.pi/durable/workbench.sqlite。
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { RouterDoc } from "../durable-ext/router-doc";
 import { CLASSIFICATIONS_JSON, transcriptText } from "./support/owner-harness";
 import { firstRoundSubmission } from "./support/scan-fixtures";
@@ -18,6 +18,13 @@ import {
 	openRouterHarness,
 	routerRoute,
 } from "./support/router-harness";
+import { tempDirRegistry } from "./support/temp-dir-testkit";
+
+// 4.9.1（review B2 / M6）：显式传临时 cwd 隔离——四态筛选后 dispatched 分派会进 reconcileOneDispatch →
+// readEntryStatus(cwd, "c.md")；不传 cwd 则缺省 DEFAULT_ROUTER_CWD（真簇根），用例就依赖「真簇根恰好
+// 无此条目」的假绿。临时目录无 .pi/backlog/ → readEntryStatus undefined（不触发已清偿收口）。
+const { tempDir, cleanupTempDirs } = tempDirRegistry();
+afterEach(cleanupTempDirs);
 
 describe("router 轮次同步（design D8 round 计数入状态 doc）", () => {
 	it("每轮 sleeping 时 doc.round === checkpoint.round", async () => {
@@ -42,7 +49,7 @@ describe("router 轮次同步（design D8 round 计数入状态 doc）", () => {
 
 describe("router 应答请示而非主动巡视（design D13 ⑤）", () => {
 	it("dispatched 的 owner 跨多轮无新输入：无裁决 / 推进输入，router 会话没有裁决输入", async () => {
-		const opened = await openRouterHarness({ scanSubmission: firstRoundSubmission() });
+		const opened = await openRouterHarness({ cwd: tempDir("durable-round-cwd-"), scanSubmission: firstRoundSubmission() });
 		const record = await dispatchOnce(opened, CLASSIFICATIONS_JSON);
 		await nextRound(opened.harness, opened.taskId);
 		await awaitSleepingRound(opened.harness, opened.taskId, 3);

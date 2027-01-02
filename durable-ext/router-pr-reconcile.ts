@@ -1,6 +1,14 @@
 // PR 状态对账（change durable-router-pr-gate 批 E §4.1 / §4.2；design D7 / D13 / D6 审查 M1 / D11）。
+// 【对账前置：条目已 closed → 按已由他方清偿收口】（change fix-router-reconcile-doc-close-gaps 1.1–1.5，design D1 / D2；
+// 与 spec delta 同源措辞）：对账对象 = **在途四态**分派（dispatched / awaiting_gate / needs_user / awaiting_merge），
+// closed 仍在筛选处排除（零开销早退、天然幂等）；单条判定 = reconcileOneDispatch 首行的 settleClosedEntryDispatch
+// （router-reconcile-closed.ts）：readEntryStatus(doc?.cwd ?? DEFAULT_ROUTER_CWD, file) === "closed" → 核销
+// （closeDispatchedEntry + describeCloseOutcomes）→ 同一 commit 置 closed + closeNote「已由他方清偿（条目已 closed，
+// 第 N 轮对账收口）——…」→ 同轮 cleanupDispatchWorktreesOnce。不打回、不投冲突告知、不发起 `gh pr view`、
+// 跳过归档（不调 postMergeWiring / maybeStartArchiveFlow）、幂等（重放按 status 复核早退）、同轮清理。**本条优先于
+// 下方既有「状态对账（低频轮询兜底）」条目的 awaiting_merge 单态筛选口径与「closed 未合并按打回处置」条款**。
 // reconcilePrStates（gate 相位开头调用，realignRouterCwd 之后、awaiting_gate 筛选之前）：对
-// status === "awaiting_merge" 分派的 prs[] 中 state === "open" 的 PR 逐条 `gh pr view <url> --json
+// 在途四态（见上）分派的 prs[] 中 state === "open" 的 PR 逐条 `gh pr view <url> --json
 // state,mergedAt,mergeCommit`（带超时）三态幂等——OPEN 保持不动；MERGED 记 mergedAt / mergeCommit 且
 // 合并树先登记进内容门台账（fetch origin + rev-parse 解析纯树 OID + 台账 CLI register，design D13；登记
 // 失败留痕、PR 保持 open 下一轮重试——merged 但未登记不进后续处置）；CLOSED 未合并按打回重置（审查 M1：
@@ -28,19 +36,20 @@ import { maybeStartPrReview } from "./router-pr-review-gate.ts";
 import { GH_TIMEOUT_MS } from "./router-pr-types.ts";
 import { notifyConflictingPrs, rejectClosedPrToOwner, resetDispatchFromAwaitingMerge } from "./router-pr-reset.ts";
 import { maybeCloseMergedDispatch } from "./router-close-merged.ts";
+import { settleClosedEntryDispatch } from "./router-reconcile-closed.ts";
 import { describeError } from "./worktree-git.ts";
 
 /** 复调深度上限（design D8 护栏：正常链路第一轮复调后审查幂等早退即止；2 留跨分派余量）。 */
 const REVIEW_RECONCILE_DEPTH_MAX = 2;
 
 /**
- * gate 相位开头的 PR 状态对账（4.1 / 4.2，design D7）：逐条 awaiting_merge 分派对账（IO 先行、写回在
- * 各自 commit 内）；提前唤醒（POST /api/pr-check 投 PrCheck 信号）的轮转直入 gate 先对账、再处理请示
- * （router-gate.ts 接线顺序保证）。无 awaiting_merge 分派 = 零 IO 直接返回（夹具与既有链路零开销）。
+ * gate 相位开头的 PR 状态对账（4.1 / 4.2，design D7）：对象 = 在途四态分派（dispatched / awaiting_gate / needs_user /
+ * awaiting_merge，closed 不筛选；口径见文件头）；逐条对账（IO 先行、写回在各自 commit 内）；提前唤醒（POST
+ * /api/pr-check 投 PrCheck 信号）直入 gate 先对账再处理请示（router-gate.ts）。无在途分派 = 零 IO 返回。
  */
 export async function reconcilePrStates(runtime: LoopRuntime, round: number, ctx: Context, depth = 0): Promise<void> {
 	const doc = await runtime.snapshot(RouterDoc, ctx);
-	const pending = Object.entries(doc?.dispatches ?? {}).filter(([, record]) => record.status === "awaiting_merge");
+	const pending = Object.entries(doc?.dispatches ?? {}).filter(([, record]) => record.status !== "closed");
 	for (const [file, record] of pending) {
 		await reconcileOneDispatch(runtime, round, file, record, ctx, depth);
 	}
@@ -55,6 +64,8 @@ async function reconcileOneDispatch(
 	ctx: Context,
 	depth: number,
 ): Promise<void> {
+	// 对账前置：条目已 closed → 按「已由他方清偿」收口并 return（不打回、不告知、不 gh pr view、跳过归档）
+	if (await settleClosedEntryDispatch(runtime, round, file, ctx)) return;
 	const prs = record.prs ?? [];
 	const open = prs.filter((pr) => pr.state === "open" && typeof pr.url === "string" && pr.url !== "");
 	// 无 open PR（全部已终态或空清单）：全 merged 的重试路径也进归档判定（批 F §5 接线；崩溃重放兜底——
