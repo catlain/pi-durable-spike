@@ -18,6 +18,7 @@ import { OwnerReportExtension } from "./durable-ext/subagent.ts";
 import { RouterScanSubmitExtension } from "./durable-ext/router-submit.ts";
 import { reportCliAvailability } from "./durable-ext/cli-check.ts";
 import { reportEngineStaleness } from "./durable-ext/engine-staleness.ts";
+import { OWNER_MODEL, ROUTER_MODEL } from "./durable-ext/models.ts";
 import { createWorkbenchRegistry } from "./durable-ext/workbench-registry.ts";
 import { listAllConversations } from "./durable-ext/conversation-list.ts";
 import { CLUSTER_ROOT, DURABLE_DATA_DIR, WORKBENCH_HTTP_PORT } from "./durable-ext/paths.ts";
@@ -27,7 +28,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 const context = BACKGROUND_CONTEXT;
 const PORT = WORKBENCH_HTTP_PORT; // 端口单源 paths.ts（批 K 任务 10.2 ③，smell W7：与 PR 正文 curl 提示共用）
 const DB = join(DURABLE_DATA_DIR, "workbench.sqlite"); // durable 数据目录单源 paths.ts（任务 2.1，design D7）
-const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" };
+// 模型常量在 durable-ext/models.ts（router / owner 分角色，2027-01-02 用户裁决）
 
 // ─── 模型：复用 pi 的 auth.json ─────────────────────────────────────────────
 const authPath = join(homedir(), ".pi", "agent", "auth.json");
@@ -59,7 +60,7 @@ const harness = await Harness.open(
 	{ models, registry, env: ({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? WORKDIR }) }, // 任务 2.4（design D4）：按会话 agent cwd，未配置回落 WORKDIR=CLUSTER_ROOT
 	context,
 );
-await harness.root(context, { agent: { model: DEFAULT_MODEL } });
+await harness.root(context, { agent: { model: ROUTER_MODEL } });
 // CLI 可用性自检（任务 6.8，design D14 ④）：openspec / node / python 在 PATH，缺项 console 报告（不中止启动）
 await reportCliAvailability();
 reportEngineStaleness(); // 引擎副本过期自检（任务 6.17，design D16 ②）：banner hash 对 pi-backlog HEAD，漂移则 warn
@@ -70,7 +71,7 @@ harness.resume();
 // 状态 doc 已记且常驻任务仍 live → 复用；已 terminal 或不存在 → 单一 commit 新建 router
 // 会话（ownerless 顶层 + DEFAULT_MODEL）与常驻任务（conversation-owned + background: true）
 // 并写回状态 doc（workbench.router）。逻辑在 durable-ext/router.ts，此处只接线。
-const router = await ensureRouterSession(harness, { model: DEFAULT_MODEL, context, autoStart: true });
+const router = await ensureRouterSession(harness, { model: ROUTER_MODEL, ownerModel: OWNER_MODEL, context, autoStart: true });
 console.log(
 	`[workbench] router: ${router.reused ? "reusing" : "created"} conversation=${router.conversationId} task=${router.taskId}`,
 );
@@ -95,7 +96,7 @@ async function createConversation(title: string): Promise<ConversationMeta> {
 		// 否则 agent.model 未写入 → run 以 no_model 静默结束。
 		// 网页手建的会话不是 owner：摘除回报写侧 report_to_router 与 router 提交工具 submit_*（design D17；与 router 会话同款，workbench-registry.ts）
 		const conv = await tx.createConversation({ ownership: { kind: "ownerless" } });
-		await configure(tx, conv.id, { model: DEFAULT_MODEL, extensions: { remove: [OwnerReportExtension, RouterScanSubmitExtension] } });
+		await configure(tx, conv.id, { model: OWNER_MODEL, extensions: { remove: [OwnerReportExtension, RouterScanSubmitExtension] } });
 		const index = await tx.doc(Index);
 		const meta = { id: conv.id, title, createdAt: Date.now() };
 		index.conversations[String(conv.id)] = meta;

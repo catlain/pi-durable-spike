@@ -41,12 +41,15 @@ export async function ensureRouterSession(
 	harness: Harness,
 	options: {
 		readonly model: ModelRef;
+		/** owner 会话模型；缺省 = model（D9 原三层统一形态）。 */
+		readonly ownerModel?: ModelRef;
 		readonly context: Context;
 		readonly cwd?: string;
 		readonly autoStart?: boolean;
 	},
 ): Promise<{ conversationId: ConversationId; taskId: TaskId; reused: boolean }> {
 	const { model, context } = options;
+	const ownerModel = options.ownerModel ?? model;
 	const cwd = options.cwd ?? DEFAULT_ROUTER_CWD;
 	const enabled = options.autoStart ?? false;
 	const doc0 = await harness.snapshot(RouterDoc, context);
@@ -63,13 +66,14 @@ export async function ensureRouterSession(
 		conversationId !== undefined &&
 		taskId !== undefined
 	) {
-		if (doc0.enabled !== enabled || doc0.cwd !== cwd || doc0.model !== model) {
+		if (doc0.enabled !== enabled || doc0.cwd !== cwd || doc0.model !== model || doc0.ownerModel !== ownerModel) {
 			// 复用但门控/事实源根目录/模型有变：小 commit 回写（幂等）
 			await harness.commit(async (tx) => {
 				const doc = await tx.doc(RouterDoc);
 				doc.enabled = enabled;
 				doc.cwd = cwd;
 				doc.model = model;
+				doc.ownerModel = ownerModel;
 			}, context);
 		}
 		// router 是调度与审查面：不持有 owner 回报写侧（report_to_router，批 R2 任务 6.11 从 SubagentExtension
@@ -79,6 +83,9 @@ export async function ensureRouterSession(
 		// 并重配当前判断口径 instructions（任务 3.8，D12）。
 		await harness.commit(async (tx) => {
 			await configure(tx, conversationId, {
+				// model 一并重配：上方复用分支只回写 doc.model，不配会话自身的 agent.model；model 变更（如 2026-01-02
+				// deepseek → GLM）时会话会继续跑旧模型。幂等，每次启动同值无副作用
+				model,
 				instructions: ROUTER_INSTRUCTIONS,
 				extensions: { remove: [OwnerReportExtension], add: [RouterScanSubmitExtension] },
 			});
@@ -107,6 +114,7 @@ export async function ensureRouterSession(
 		doc.cwd = cwd;
 		doc.enabled = enabled;
 		doc.model = model;
+		doc.ownerModel = ownerModel;
 		// 新建常驻任务：清掉旧任务排下的下一轮扫描时刻（任务 3.10，design D13）——否则新任务的前几轮会被
 		// 判成「提前唤醒」只走 gate 不扫描，直到那个时刻过去
 		delete doc.nextScanAt;

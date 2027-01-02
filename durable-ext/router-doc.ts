@@ -95,8 +95,10 @@ export const RouterDoc = defineDoc<{
 	 * 回睡到 max(now, nextScanAt)，周期不被请示打乱。缺省 = 尚未排过周期（首轮照常扫描）。
 	 */
 	nextScanAt?: number;
-	/** 三层会话统一模型（design D9：ensureRouterSession 写入；owner 会话 configure 用）。 */
+	/** router 会话与 Router 派的审查子代理的模型（design D9 原三层统一；ensureRouterSession 写入）。 */
 	model?: ModelRef;
+	/** owner（Worker）会话的模型（2026-01-02 按角色拆开）；缺省回落 model（测试夹具与老 doc 兼容）。 */
+	ownerModel?: ModelRef;
 	/** 本轮四分类结论（键 = backlog 文件名，每轮全量覆写；任务 3.3 写回落点，design D3 / D12）。 */
 	classifications: Record<string, ClassificationRecord>;
 	/**

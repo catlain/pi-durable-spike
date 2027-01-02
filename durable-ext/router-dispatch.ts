@@ -134,14 +134,15 @@ export async function runDispatchPhase(
 				background: true,
 			});
 			const owner = await tx.createConversation({ ownership: { kind: "task", taskId: anchor } });
-			// 三层会话统一 workbench 的模型（design D9；doc.model 由 ensureRouterSession 写入）+
+			// owner 模型 = doc.ownerModel（缺省回落 doc.model；2026-01-02 按角色拆开——两者都由 ensureRouterSession
+			// 写入，测试夹具只传 model 时保持 D9 原三层统一形态）+
 			// owner instructions（任务 4.1 / 4.6：分诊 / 阶段请示义务 / 读写边界 / subagent 选用规则）。
 			// AgentChange 字段语义：undefined = 不变，model 缺省安全。
 			// extensions add：task-owned 会话继承拥有者会话的 agent（router 会话已 remove 回报写侧，批 R2
 			// 任务 6.11 拆分：OwnerReportExtension = report_to_router，SubagentExtension = subagent 派发面）——
 			// owner 是执行面，两个都要：派环节子代理 + 回报 router（design D15 ①②）。
 			await configure(tx, owner.id, {
-				model: d.model,
+				model: d.ownerModel ?? d.model,
 				instructions: OWNER_INSTRUCTIONS,
 				// owner cwd = per-dispatch 检出簇根（任务 2.3，design D4：簇内相对路径与主检出口径逐字一致）
 				cwd: dispatchOwnerCwd(file),
