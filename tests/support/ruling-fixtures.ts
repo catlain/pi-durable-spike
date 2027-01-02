@@ -106,6 +106,22 @@ export const ARCHIVE_ASK_USER = (seq = 1): RulingToolArgs => ({
 	question: "挂账核销未完成，是先补核销再归档，还是先归档、核销挂账留待后续？",
 });
 
+/** PR 审查的裁决应答（批 D2 任务 4.3；design D3 审查语境——approve 不要求 next / commit，validateRuling 审查分支放行）。 */
+export const REVIEW_APPROVE = (seq = 1, file = "c.md"): RulingToolArgs => ({
+	file,
+	seq,
+	decision: "approve",
+	reason: "无 Critical，Warning 一条已在 findings 全文，可合并。",
+});
+
+/** PR 审查的 reject 应答（reason 按摘要写，Critical 全文由 findings 文件承载——design D3）。 */
+export const REVIEW_REJECT = (seq = 1, file = "c.md"): RulingToolArgs => ({
+	file,
+	seq,
+	decision: "reject",
+	reason: "含 Critical：越界改动，先补正再请示。",
+});
+
 /**
  * done 完成检查的 approve（批 R1 任务 6.10，design D15 ④⑤；6.20 起为 submit_ruling 参数）：
  * commit.files 传产物绝对路径（validateRuling 校验存在性，测试指向临时 git 仓内文件）。

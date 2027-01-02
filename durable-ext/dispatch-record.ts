@@ -60,6 +60,10 @@ export type WorktreeRecord = {
 	nodeModulesLinked?: boolean;
 	/** junction 建失败的原因留痕（nodeModulesLinked === false 时写；联接成功 / 不适用时不写）。 */
 	junctionNote?: string;
+	/** _sdk-link junction 是否已建（任务 2.2，design D10）：true = 已建/复用；false = 建失败（基建缺口留痕重试口径，批 C 消费）；不写 = 不适用。 */
+	sdkLinkLinked?: boolean;
+	/** _sdk-link 联接建失败原因留痕（sdkLinkLinked === false 时写；成功 / 不适用时不写）。 */
+	sdkLinkNote?: string;
 };
 
 /**
@@ -92,6 +96,25 @@ export type PrRecord = {
 	 * 与本轮 CONFLICTING 集合比较，集合变化（新标上冲突 / 已告知的 URL 不再冲突）才投递告知（不给每轮重发留痕）。
 	 */
 	conflict?: true;
+	/**
+	 * 审查痕迹（change durable-pr-review-gate 任务 1.1，design D3）：PR 审查相位结算后写回。
+	 * verdict 枚举语义：approve = 无 Critical 可自动合并（裁决产物）；reject = 含 Critical 打回关闭
+	 * （裁决产物）；manual = 程序侧标记留人——涉 scripts/git-guard/** / docs/agent/adr/ 或未定义门禁
+	 * 的仓（非裁决产物，不参与后续处置判定）。gate = 门禁结果摘要（门禁红时记失败摘要）；
+	 * reportPath = 审查报告持久路径（~/.pi/durable/pr-reviews/ 下，Critical / Warning 全文在报告里
+	 * 承载）；at = 结算时刻（durable 时钟 ms）。与 conflict? 同构——strict JSON 条件展开、无值不写键
+	 * （键存在值 undefined 会被 durable storage 拒收）；对账写回 PR 转 merged / closed 时删键
+	 * （与 conflict 清键同段同 commit）。
+	 */
+	review?: {
+		verdict: "approve" | "reject" | "manual";
+		/** 门禁结果摘要（门禁红时失败摘要；绿 / 未跑不写）。 */
+		gate?: string;
+		/** 审查报告持久路径（报告全文承载 Critical / Warning 明细）。 */
+		reportPath?: string;
+		/** 结算时刻（durable 时钟 ms）。 */
+		at: number;
+	};
 	/**
 	 * 留痕（批 F §5.3，design D9）：archiveDirect 直推成功视同归档 PR merged 时写（url 可空）；
 	 * 归档 PR 记录不写（与其他 PrRecord 同构）。

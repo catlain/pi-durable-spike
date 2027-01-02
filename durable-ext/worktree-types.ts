@@ -28,6 +28,9 @@ export type WorktreeGitRunner = (
 /** node_modules junction 建立面（缺省 fs.symlinkSync(target, path, "junction")）。 */
 export type SymlinkNodeModules = (target: string, path: string) => void;
 
+/** _sdk-link junction 建立面（任务 2.2，同形 SymlinkNodeModules 先例；缺省经 scripts/sdk-link.mjs ensureSdkLink）。 */
+export type SymlinkSdkLink = (target: string, path: string) => void;
+
 /** node_modules junction 断链面（缺省：rmSync 只移除联接本身）。 */
 export type UnlinkNodeModules = (path: string) => void;
 
@@ -47,6 +50,8 @@ export type CreateWorktreesOptions = {
 	readonly runGit?: WorktreeGitRunner;
 	/** node_modules junction 建立面（缺省 fs.symlinkSync junction）。 */
 	readonly symlinkNodeModules?: SymlinkNodeModules;
+	/** _sdk-link junction 建立面（任务 2.2；缺省经 scripts/sdk-link.mjs ensureSdkLink——target = SDK 真身路径）。 */
+	readonly symlinkSdkLink?: SymlinkSdkLink;
 	/** 单个 git 命令超时（缺省 WORKTREE_TIMEOUT_MS）。 */
 	readonly gitTimeoutMs?: number;
 };

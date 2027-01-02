@@ -121,3 +121,57 @@ export function removeDispatchWorktreesViaSeam(
 ): ReturnType<DispatchWorktreeRemover> {
 	return worktreeRemover(dispatchId, worktrees, options);
 }
+
+// ─── 合并执行面（change durable-pr-review-gate 任务 3.1，design D9；门禁实跑接缝已按 200 行阈值拆至
+// router-pr-gate-seams.ts——每链路接缝一文件先例）────────────────────────────
+// gh pr merge / pr close --comment / pr comment 三调用一条 gh 面（生产 defaultGh，超时由消费方传
+// GH_TIMEOUT_MS）；删远端分支 git push origin --delete 走独立 git 面。与 viewGh / archiveGh 分开注入
+// （每流程面单独 set* 先例：对账查询 / 归档创建 / 合并处置是三条链路，测试各自记录互不污染）。
+let mergeGh: GhRunner = defaultGh;
+
+/** 测试注入合并 gh 执行面（缺省 defaultGh）。生产代码不得调用。 */
+export function setMergeGh(next?: GhRunner): void {
+	mergeGh = next ?? defaultGh;
+}
+
+export function mergeGhRun(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+	return mergeGh(args, cwd, timeoutMs);
+}
+
+let mergeGit: WorktreeGitRunner = defaultGit;
+
+/** 测试注入删远端分支的 git 执行面（缺省 defaultGit）。生产代码不得调用。 */
+export function setMergeGit(next?: WorktreeGitRunner): void {
+	mergeGit = next ?? defaultGit;
+}
+
+export function mergeGitRun(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+	return mergeGit(args, cwd, timeoutMs);
+}
+
+// ─── 审查链路 gh 面（change durable-pr-review-gate 任务 4.2，design D9「每流程面单独 set*」）：
+// gh pr diff <url>（审查准备：diff 落临时文件，命令给路径不内联）——与 viewGh（对账查询）/ archiveGh
+//（归档创建）/ mergeGh（处置）分开注入，测试各自记录互不污染。运行目录 = pr.repoRoot（主检出侧），
+// 超时 GH_TIMEOUT_MS（消费方传）。
+let reviewGh: GhRunner = defaultGh;
+
+/** 测试注入审查链路 gh pr diff 执行面（缺省 defaultGh）。生产代码不得调用。 */
+export function setReviewGh(next?: GhRunner): void {
+	reviewGh = next ?? defaultGh;
+}
+
+export function reviewGhRun(
+	args: readonly string[],
+	cwd: string,
+	timeoutMs: number,
+): Promise<{ stdout: string; stderr: string }> {
+	return reviewGh(args, cwd, timeoutMs);
+}

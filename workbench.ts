@@ -10,6 +10,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Harness, defineDoc, configure, LiveDoc, type ConversationId } from "@earendil-works/pi-durable";
 import { expandCommand } from "./durable-ext/prompt-templates.ts";
 import { handleQuestionRequest } from "./durable-ext/question-http.ts";
+import { handleAutoMergeRequest } from "./durable-ext/router-auto-merge-http.ts";
 import { handlePrCheckRequest } from "./durable-ext/router-pr-http.ts";
 import { ensureRouterSession } from "./durable-ext/router.ts";
 import { OwnerReportExtension } from "./durable-ext/subagent.ts";
@@ -18,13 +19,13 @@ import { reportCliAvailability } from "./durable-ext/cli-check.ts";
 import { reportEngineStaleness } from "./durable-ext/engine-staleness.ts";
 import { createWorkbenchRegistry } from "./durable-ext/workbench-registry.ts";
 import { listAllConversations } from "./durable-ext/conversation-list.ts";
-import { CLUSTER_ROOT, WORKBENCH_HTTP_PORT } from "./durable-ext/paths.ts";
+import { CLUSTER_ROOT, DURABLE_DATA_DIR, WORKBENCH_HTTP_PORT } from "./durable-ext/paths.ts";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
 const context = BACKGROUND_CONTEXT;
 const PORT = WORKBENCH_HTTP_PORT; // 端口单源 paths.ts（批 K 任务 10.2 ③，smell W7：与 PR 正文 curl 提示共用）
-const DB = join(homedir(), ".pi", "durable", "workbench.sqlite");
+const DB = join(DURABLE_DATA_DIR, "workbench.sqlite"); // durable 数据目录单源 paths.ts（任务 2.1，design D7）
 const DEFAULT_MODEL = { provider: "deepseek", modelId: "deepseek-flash" };
 
 // ─── 模型：复用 pi 的 auth.json ─────────────────────────────────────────────
@@ -142,6 +143,8 @@ createServer(async (req, res) => {
 		if (await handleQuestionRequest(req, res, { harness, context })) return;
 		// PR 对账提前唤醒：POST /api/pr-check（批 E §4.4，design D7；实现在新模块，此处只接线）
 		if (await handlePrCheckRequest(req, res, { harness, context })) return;
+		// autoMerge 开关：POST /api/router/auto-merge（durable-pr-review-gate 任务 5.1，design D6；一行分发）
+		if (await handleAutoMergeRequest(req, res, { harness, context })) return;
 		if (req.method === "GET" && url.pathname === "/") {
 			res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
 			return res.end(frontendHint);

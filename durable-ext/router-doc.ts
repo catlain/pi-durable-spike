@@ -106,6 +106,14 @@ export const RouterDoc = defineDoc<{
 	 */
 	archiveDirect?: boolean;
 	/**
+	 * PR 自动审查合并开关（change durable-pr-review-gate 任务 1.1，design D6）：缺省开——全部消费点读
+	 * `doc?.autoMerge !== false`（键缺失 = 开，与「无人值守」主路径意图一致）；关 = 审查相位不触发，
+	 * OPEN PR 保持 awaiting_merge 等人合并（回到人工审合现状）。写入入口 = HTTP 端点
+	 * `POST /api/router/auto-merge { enabled }`（实现归后续批次；archiveDirect 缺省关是因它是 bypass
+	 * 反模式，autoMerge 是主路径、性质不同，故缺省值相反）。
+	 */
+	autoMerge?: boolean;
+	/**
 	 * 本轮已提交的扫描结论（批 T 任务 6.18，design D17）：router 会话经 submit_scan_result 工具提交、
 	 * 程序内按标准校验合格后写入；dispatch 相位只读它、不再解析会话回答文本。round = 提交时的 doc.round
 	 * （与本轮 checkpoint 轮次一致），submittedAt = 提交时刻（durable 时钟）。每轮提交覆写；缺省 = 本轮

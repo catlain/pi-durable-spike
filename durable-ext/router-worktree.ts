@@ -34,8 +34,10 @@ import {
 } from "./worktree-git.ts";
 import {
 	defaultSymlinkNodeModules,
+	defaultSymlinkSdkLink,
 	defaultUnlinkNodeModules,
 	linkNodeModules,
+	linkSdkLink,
 	lstatSyncSafe,
 } from "./worktree-junction.ts";
 import type {
@@ -61,6 +63,7 @@ export async function createDispatchWorktrees(
 	const runGit = options.runGit ?? defaultGit;
 	const gitTimeoutMs = options.gitTimeoutMs ?? WORKTREE_TIMEOUT_MS;
 	const symlinkNodeModules = options.symlinkNodeModules ?? defaultSymlinkNodeModules;
+	const symlinkSdkLink = options.symlinkSdkLink ?? defaultSymlinkSdkLink;
 	// ① manifest 岛全集 → 条目全文字面命中（design D3；manifest 单源在簇根，批 B 实证见 paths.ts）
 	const manifestPath = options.manifestPath ?? WORKBENCH_MANIFEST_PATH;
 	const islands = readIslands(options.readManifest ?? defaultReadManifest, manifestPath);
@@ -99,6 +102,11 @@ export async function createDispatchWorktrees(
 			if (repo.island !== undefined) {
 				// 岛仓：建 node_modules junction 复用主检出依赖（审查 M7；成败落盘 WorktreeRecord，约束 4）
 				linkNodeModules(mainClusterRoot, repo.island, repo.wtPath, record, symlinkNodeModules);
+			} else {
+				// 外层仓：检出簇根（检出内 git/github.com/catlain，与主检出同构相对位置）缺 _sdk-link 时建联接
+				// （任务 2.2，design D10；门禁 typecheck / 契约测试依赖）；成败落盘 sdkLinkLinked / sdkLinkNote，
+				// 失败留痕不阻断；junction 在 worktree 内，随 worktree remove 自然消解
+				linkSdkLink(mainClusterRoot, resolve(repo.wtPath, "git", "github.com", "catlain"), record, symlinkSdkLink);
 			}
 			built.push(record);
 		} catch (error) {

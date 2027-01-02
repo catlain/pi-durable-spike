@@ -7,7 +7,8 @@
 // <簇根>/pi-durable-spike/durable-ext/ 下，上跳两级）。
 // change durable-router-pr-gate 任务 1.1：新增 worktree 派生面（design D2）——per-dispatch 检出根与
 // 仓短名约定。全部是纯路径派生（无 IO），测试注入临时目录即可，不碰真实仓。
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,16 @@ export const CLUSTER_ROOT = resolve(here, "..", "..");
 
 /** 簇根所属主仓根（外层仓主检出，~/.pi/agent；design D2 的 {{mainWorktree}}）：簇根上跳三级（catlain → github.com → git → agent）。 */
 export const MAIN_REPO_ROOT = resolve(CLUSTER_ROOT, "..", "..", "..");
+
+/**
+ * 簇根相对主仓根的路径段（change durable-pr-review-gate 任务 3.2，design D5）：`git/github.com/catlain`
+ * ——自 CLUSTER_ROOT 对 MAIN_REPO_ROOT 纯派生（relative() 零 IO，与 CLUSTER_ROOT 同风格），分隔符统一
+ * POSIX 斜杠。消费面：外层仓 PR 的 files（仓根相对路径）剥该前缀得簇根相对路径（门禁口径）；外层仓
+ * 检出内同构定位簇根（resolve(wtPath, …本段)）。
+ */
+export const CLUSTER_REL_SEG = relative(MAIN_REPO_ROOT, CLUSTER_ROOT)
+	.split(/[\\/]+/)
+	.join("/");
 
 /**
  * worktree 检出总根（任务 1.1，design D2）：`~/.pi/agent.worktrees`——沿用 zenobius
@@ -55,6 +66,12 @@ export const WORKBENCH_HTTP_ORIGIN = `http://127.0.0.1:${WORKBENCH_HTTP_PORT}`;
  * 岛名清单（design D3 字面命中面）与 protectedBranch（约束 6 回退面）都读它。
  */
 export const WORKBENCH_MANIFEST_PATH = join(CLUSTER_ROOT, "scripts", "bootstrap", "manifest.json");
+
+/**
+ * durable 持久数据目录（change durable-pr-review-gate 任务 2.1，design D7）：`~/.pi/durable`——workbench DB
+ * （workbench.ts）与审查报告子目录 pr-reviews/（任务 4.2）的路径单源；与 CLUSTER_ROOT 同风格纯派生零 IO。
+ */
+export const DURABLE_DATA_DIR = join(homedir(), ".pi", "durable");
 
 /**
  * 仓短名（任务 1.1，design D2 分支名 slug）：外层仓 = `agent`；岛仓 = 岛目录名。
