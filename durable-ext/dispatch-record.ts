@@ -64,6 +64,10 @@ export type WorktreeRecord = {
 	sdkLinkLinked?: boolean;
 	/** _sdk-link 联接建失败原因留痕（sdkLinkLinked === false 时写；成功 / 不适用时不写）。 */
 	sdkLinkNote?: string;
+	/** .pi/backlog/ 镜像是否已复制（change dispatch-worktree-backlog-mirror，design D4）：true = 已复制；false = 复制失败；不写 = 不适用（岛仓）/ 无可镜像（主检出无 .pi/backlog/）。 */
+	backlogMirrored?: boolean;
+	/** backlog 镜像复制失败原因留痕（backlogMirrored === false 时写；成功 / 不适用时不写）。 */
+	backlogMirrorNote?: string;
 };
 
 /**

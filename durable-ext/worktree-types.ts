@@ -52,6 +52,8 @@ export type CreateWorktreesOptions = {
 	readonly symlinkNodeModules?: SymlinkNodeModules;
 	/** _sdk-link junction 建立面（任务 2.2；缺省经 scripts/sdk-link.mjs ensureSdkLink——target = SDK 真身路径）。 */
 	readonly symlinkSdkLink?: SymlinkSdkLink;
+	/** 目录复制面（change dispatch-worktree-backlog-mirror，design D5：缺省真实 fs 递归覆盖复制、不预删——测试注入假面 / spy）。 */
+	readonly copyDir?: (src: string, dest: string) => void;
 	/** 单个 git 命令超时（缺省 WORKTREE_TIMEOUT_MS）。 */
 	readonly gitTimeoutMs?: number;
 };
