@@ -66,7 +66,7 @@ export const Shepherd = defineExtension({
 					}
 
 					if (rule.action === "rewrite" && call.name === "bash") {
-						if (!isRtkAvailable) continue;
+						if (!isRtkAvailable()) continue;
 						const cmd = targets.command;
 						if (cmd && !cmd.startsWith("rtk ")) {
 							return { arguments: { ...call.arguments, command: `rtk ${cmd}` } };
