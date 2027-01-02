@@ -5,8 +5,9 @@
 // （router 会话 + Router 派的审查子代理读它），OWNER_MODEL 写入 RouterDoc.ownerModel（owner 派单读它，缺省回落
 // model 保测试夹具与老 doc 兼容），网页手建会话直接用 OWNER_MODEL。provider 为 pi 内置 zai-coding-cn（models.generated.js），凭据走
 // workbench.ts 的 auth.json 复用段，与 deepseek 同一通道。
-// 并行约束：GLM 只允许 6 路并发；durable subagent 为同步派发（父派子后父等），同一链路仅 1 个活跃请求，
-// 并发上限 = Router 1 + 在途 owner ≤ MAX_ACTIVE_DISPATCHES（2）= 3，WIP 调大须同步核此上限。
+// 并行约束（用户 2027-01-02 裁决）：GLM 在 desktop 机器上最多 5 路并发、他机留 1 路 → 本机 3 路是极限。
+// durable subagent 为同步派发（父派子后父等），同一链路仅 1 个活跃请求，并发上限 = Router 1 + 在途 owner
+// ≤ MAX_ACTIVE_DISPATCHES（2）= 3——WIP=2 是硬上限，SHALL NOT 调大（调大即超 3 路撞 GLM 限流）。
 import type { ModelRef } from "@earendil-works/pi-durable";
 
 export const ROUTER_MODEL: ModelRef = { provider: "zai-coding-cn", modelId: "glm-5.4" };
